@@ -5,10 +5,10 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Team Chat</title>
 <link rel="icon" href="icon.png">
-<link rel="stylesheet" href="style.css?v=0.1.1">
+<link rel="stylesheet" href="style.css?v=0.1.2">
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.4/dist/umd/supabase.min.js"></script>
-<script src="config.js?v=0.1.1"></script>
+<script src="config.js?v=0.1.2"></script>
 </head>
 <body>
 <div class="app" id="app">
@@ -51,9 +51,9 @@
     <div class="ctx-bar" id="ctxBar" hidden><span id="ctxText"></span><button class="mini" id="ctxCancel">✕</button></div>
 
     <footer class="composer" id="composer">
-      <button class="icon-btn" id="btnAttach" title="แนบไฟล์/รูป → Google Drive">📎</button>
+      <button class="icon-btn" id="btnAttach" title="แนบไฟล์ทุกชนิด → Google Drive (หรือ Ctrl+V วางรูป · ลากไฟล์มาวาง)">📎</button>
       <button class="icon-btn" id="btnCards" title="การ์ด (UI ที่ออกแบบเอง)">➕</button>
-      <textarea id="txt" rows="1" placeholder="พิมพ์ข้อความ…"></textarea>
+      <textarea id="txt" rows="1" placeholder="พิมพ์ข้อความ… (Ctrl+V วางรูปได้)"></textarea>
       <button class="send" id="btnSend" title="ส่ง">➤</button>
       <input type="file" id="file" hidden multiple>
     </footer>
@@ -115,9 +115,12 @@
   </form>
 </div>
 
-<div class="viewer" id="viewer" hidden><img id="viewerImg" alt=""></div>
+<div class="viewer" id="viewer" hidden>
+  <img id="viewerImg" alt="">
+  <div class="viewer-bar"><button id="vCopy">📋 คัดลอกรูป</button><button id="vDown">⬇ ดาวน์โหลด</button><button id="vClose">✕ ปิด</button></div>
+</div>
 <div class="toast" id="toast" hidden></div>
 
-<script src="app.js?v=0.1.1"></script>
+<script src="app.js?v=0.1.2"></script>
 </body>
 </html>

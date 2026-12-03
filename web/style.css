@@ -201,3 +201,13 @@ mark { background: #ffe58a; color: inherit; border-radius: 3px; }
   .searchbar { flex-wrap: wrap; }
   .searchbar input { flex: 1 1 100%; }
 }
+
+/* 0.1.2: วาง/ลากไฟล์ · ดูรูปพร้อมปุ่ม · วิดีโอ/เสียงในแชท */
+.chat.drop .msgs { outline: 3px dashed var(--accent); outline-offset: -10px; }
+.media { display: block; max-width: 100%; max-height: 320px; border-radius: 10px; margin: 4px 0; background: #000; }
+audio.media { background: none; width: 280px; max-width: 100%; }
+.viewer { flex-direction: column; gap: 12px; }
+.viewer:not([hidden]) { display: flex; align-items: center; justify-content: center; }
+.viewer img { max-height: 80dvh; }
+.viewer-bar { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; }
+.viewer-bar button { border: 0; border-radius: 99px; padding: 8px 16px; background: rgba(255,255,255,.92); color: #16202c; font-weight: 600; cursor: pointer; }

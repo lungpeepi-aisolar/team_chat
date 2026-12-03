@@ -3,7 +3,7 @@
 // การเขียนทุกอย่างผ่าน api.op(ชื่อ, ข้อมูล) — โหมดตัวอย่างทำในเครื่อง · ของจริงส่งไป Edge Function /op/<ชื่อ> (กติกาเดียวกัน)
 (() => {
   'use strict';
-  const VERSION = '0.1.1';
+  const VERSION = '0.1.2';
   const CFG = window.TC_CONFIG || {};
   const TG = window.Telegram && Telegram.WebApp && Telegram.WebApp.initData ? Telegram.WebApp : null;
   const $ = (id) => document.getElementById(id);
@@ -295,7 +295,32 @@
   const fmtDay = (iso) => new Date(iso).toLocaleDateString('th-TH', { day: 'numeric', month: 'short', year: 'numeric' });
   const fmtDate = (ymd) => (ymd ? new Date(ymd + 'T00:00').toLocaleDateString('th-TH', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' }) : '');
   const fmtSize = (n) => (n > 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB');
-  const fileIcon = (mime = '') => (mime.includes('pdf') ? '📕' : mime.includes('sheet') || mime.includes('excel') ? '📗' : mime.includes('word') ? '📘' : mime.startsWith('video') ? '🎬' : '📄');
+  // ไฟล์ทุกชนิด: เดาชนิดจากนามสกุลเมื่อเบราว์เซอร์ไม่บอก (เช่น .dwg .rar .kmz)
+  const MIME = { pdf: 'application/pdf', jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', gif: 'image/gif', webp: 'image/webp', heic: 'image/heic',
+    mp4: 'video/mp4', mov: 'video/quicktime', webm: 'video/webm', mp3: 'audio/mpeg', m4a: 'audio/mp4', wav: 'audio/wav', ogg: 'audio/ogg', opus: 'audio/ogg',
+    doc: 'application/msword', docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    xls: 'application/vnd.ms-excel', xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', csv: 'text/csv',
+    ppt: 'application/vnd.ms-powerpoint', pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+    zip: 'application/zip', rar: 'application/vnd.rar', '7z': 'application/x-7z-compressed', txt: 'text/plain', json: 'application/json',
+    dwg: 'image/vnd.dwg', dxf: 'image/vnd.dxf', kml: 'application/vnd.google-earth.kml+xml', kmz: 'application/vnd.google-earth.kmz' };
+  const extOf = (name = '') => (name.includes('.') ? name.split('.').pop().toLowerCase() : '');
+  const mimeOf = (f) => f.mime || f.type || MIME[extOf(f.name)] || 'application/octet-stream';
+  const isViewableImage = (mime) => /^image\/(png|jpe?g|gif|webp|bmp|avif|svg\+xml)$/.test(mime); // .dwg/.heic เป็น image/* แต่เบราว์เซอร์แสดงไม่ได้
+  const fileIcon = (mime = '', name = '') => {
+    const e = extOf(name);
+    if (mime.includes('pdf')) return '📕';
+    if (/sheet|excel|csv/.test(mime)) return '📗';
+    if (/word/.test(mime)) return '📘';
+    if (/presentation|powerpoint/.test(mime)) return '📙';
+    if (['zip', 'rar', '7z', 'tar', 'gz'].includes(e) || /zip|rar|7z/.test(mime)) return '🗜️';
+    if (['dwg', 'dxf', 'skp', 'ifc', 'rvt', 'step', 'stp'].includes(e)) return '📐';
+    if (['kml', 'kmz', 'gpx', 'shp'].includes(e)) return '🗺️';
+    if (mime.startsWith('video')) return '🎬';
+    if (mime.startsWith('audio')) return '🎵';
+    if (mime.startsWith('image')) return ['dwg', 'dxf'].includes(e) ? '📐' : '🖼️';
+    if (mime.startsWith('text') || ['txt', 'log', 'md', 'json'].includes(e)) return '📝';
+    return '📄';
+  };
   const hi = (s, q) => (q ? esc(s).replace(new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/[&<>"']/g, (c) => esc(c)), 'gi'), (x) => `<mark>${x}</mark>`) : esc(s));
 
   function toast(t, ms = 2800) { const el = $('toast'); el.textContent = t; el.hidden = false; clearTimeout(toast.t); toast.t = setTimeout(() => (el.hidden = true), ms); }
@@ -339,11 +364,14 @@
 
   // ───────────── วาดข้อความ/การ์ด ─────────────
   function fileHtml(f, small) {
-    const url = api.fileUrl(f);
-    if ((f.mime || '').startsWith('image/')) return `<img class="img" src="${esc(url)}" alt="${esc(f.name)}" loading="lazy" data-img="${esc(url)}">`;
+    const url = api.fileUrl(f), mime = mimeOf(f);
+    if (isViewableImage(mime)) return `<img class="img" src="${esc(url)}" alt="${esc(f.name)}" loading="lazy" data-img="${esc(url)}" data-name="${esc(f.name)}">`;
     if (small) return '';
     const open = f.web_link || url;
-    return `<a class="file" href="${esc(open)}" target="_blank" rel="noopener"><span class="ico">${fileIcon(f.mime)}</span><span><b>${esc(f.name)}</b><small>${fmtSize(f.size || 0)} · ${api.mode === 'demo' ? 'เก็บในเครื่อง (ตัวอย่าง)' : 'Google Drive'}</small></span></a>`;
+    const card = `<a class="file" href="${esc(open)}" target="_blank" rel="noopener"><span class="ico">${fileIcon(mime, f.name)}</span><span><b>${esc(f.name)}</b><small>${fmtSize(f.size || 0)}${extOf(f.name) ? ' · ' + esc(extOf(f.name).toUpperCase()) : ''} · ${api.mode === 'demo' ? 'เก็บในเครื่อง (ตัวอย่าง)' : 'Google Drive'}</small></span></a>`;
+    if (mime.startsWith('video/')) return `<video class="media" controls preload="metadata" src="${esc(url)}"></video>${card}`;
+    if (mime.startsWith('audio/')) return `<audio class="media" controls preload="metadata" src="${esc(url)}"></audio>${card}`;
+    return card;
   }
   const kv = (pairs) => `<div class="kv">${pairs.filter(([, v]) => v).map(([k, v]) => `<span>${k}</span><b>${esc(v)}</b>`).join('')}</div>`;
   function gcalLink(d) {
@@ -408,6 +436,7 @@
     const quote = m.reply_to ? `<div class="quote" data-jump="${m.reply_to}"><b>↩ ${esc(p ? p.author_name : '')}</b>${esc(snippet(p))}</div>` : '';
     const acts = m.deleted_at ? '' : `<div class="msg-act">
         <button data-act="reply" data-id="${m.id}">↩ ตอบกลับ</button>
+        ${m.kind === 'text' || m.kind === 'file' ? `<button data-act="copy" data-id="${m.id}">📋 คัดลอก</button>` : ''}
         <button data-act="pin" data-id="${m.id}">${m.pinned ? '📌 เลิกปัก' : '📌 ปักหมุด'}</button>
         ${rules.canEditMsg(me, m) ? `<button data-act="edit" data-id="${m.id}">✏️ แก้ไข</button>` : ''}
         ${rules.canDeleteMsg(me, m) ? `<button data-act="delete" data-id="${m.id}">🗑 ลบ</button>` : ''}</div>`;
@@ -559,6 +588,7 @@
     return row;
   }
   async function uploadOne(file) {
+    if (!file.type && MIME[extOf(file.name)]) file = new File([file], file.name, { type: MIME[extOf(file.name)] });
     const c = room(), f = S.folders.find((x) => x.drive_id === c?.drive_folder_id);
     $('uploadBar').hidden = false;
     $('uploadText').textContent = `กำลังอัปโหลด ${file.name} → ${f ? '📁 ' + f.name : 'Google Drive (โฟลเดอร์หลัก)'}`;
@@ -660,6 +690,35 @@
     $('folderPreview').textContent = `${job || '[ชื่องาน]'} - ${me.name}`;
   }
 
+  // ───────────── คัดลอก / ดาวน์โหลด ─────────────
+  async function copyText(text, msg = '📋 คัดลอกข้อความแล้ว') {
+    try { await navigator.clipboard.writeText(text); toast(msg); return; } catch {}
+    // วิธีสำรอง (เบราว์เซอร์/Telegram ที่ไม่ให้ใช้ clipboard API)
+    const ta = Object.assign(document.createElement('textarea'), { value: text });
+    ta.style.cssText = 'position:fixed;top:-1000px;opacity:0'; document.body.appendChild(ta); ta.select();
+    let ok = false; try { ok = document.execCommand('copy'); } catch {}
+    ta.remove();
+    toast(ok ? msg : 'คัดลอกไม่ได้ในหน้านี้ — กดค้างที่ข้อความเพื่อคัดลอกแทน', ok ? 2800 : 4000);
+  }
+  async function copyImage(url) {
+    try {
+      let blob = await (await fetch(url)).blob();
+      if (blob.type !== 'image/png') { // คลิปบอร์ดรับแน่นอนแค่ PNG
+        const bmp = await createImageBitmap(blob), c = document.createElement('canvas');
+        c.width = bmp.width; c.height = bmp.height; c.getContext('2d').drawImage(bmp, 0, 0);
+        blob = await new Promise((r) => c.toBlob(r, 'image/png'));
+      }
+      await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+      toast('📋 คัดลอกรูปแล้ว — ไปวาง (Ctrl+V) ที่ไหนก็ได้');
+    } catch { toast('คัดลอกรูปไม่ได้ในหน้านี้ — กดค้างที่รูปแล้วเลือก "คัดลอกรูปภาพ" แทน', 5000); }
+  }
+  async function downloadUrl(url, name) {
+    try {
+      const b = await (await fetch(url)).blob(), a = document.createElement('a');
+      a.href = URL.createObjectURL(b); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+    } catch { window.open(url, '_blank'); }
+  }
+
   // ───────────── events ─────────────
   function bind() {
     const txt = $('txt');
@@ -679,10 +738,30 @@
     };
     $('ctxCancel').onclick = clearCtx;
     $('btnAttach').onclick = () => $('file').click();
-    $('file').onchange = async (e) => {
-      for (const f of [...e.target.files]) { try { const info = await uploadOne(f); await send({ kind: 'file', body: '', data: info, reply_to: S.reply?.id || null }); } catch (err) { toast(err.message, 4500); } }
-      clearCtx(); e.target.value = '';
-    };
+    async function sendFiles(list) {
+      for (const f of list) { try { const info = await uploadOne(f); await send({ kind: 'file', body: '', data: info, reply_to: S.reply?.id || null }); } catch (err) { toast(err.message, 4500); } }
+      clearCtx();
+    }
+    $('file').onchange = async (e) => { const fs = [...e.target.files]; e.target.value = ''; await sendFiles(fs); };
+    // วางรูป/ไฟล์ (Ctrl+V) · ภาพหน้าจอที่คัดลอกมาจะได้ชื่อ ภาพ_วันที่_เวลา.png
+    document.addEventListener('paste', (e) => {
+      if (S.view !== 'room' || !me || !$('loginForm').hidden || e.target.closest?.('.sheet')) return;
+      const fs = [...(e.clipboardData?.items || [])].filter((i) => i.kind === 'file').map((i) => i.getAsFile()).filter(Boolean);
+      if (!fs.length) return;
+      e.preventDefault();
+      const stamp = new Date().toISOString().replace(/[-:]/g, '').replace('T', '_').slice(0, 15);
+      sendFiles(fs.map((f, i) => (/^image\.\w+$/.test(f.name) || !f.name ? new File([f], `ภาพ_${stamp}${fs.length > 1 ? '_' + (i + 1) : ''}.${(f.type.split('/')[1] || 'png').replace('jpeg', 'jpg')}`, { type: f.type }) : f)));
+      toast(`กำลังส่ง ${fs.length} ไฟล์ที่วาง…`);
+    });
+    // ลากไฟล์มาวางในแชท
+    const chat = document.querySelector('.chat');
+    chat.addEventListener('dragover', (e) => { if (S.view === 'room' && [...(e.dataTransfer?.types || [])].includes('Files')) { e.preventDefault(); chat.classList.add('drop'); } });
+    chat.addEventListener('dragleave', (e) => { if (!chat.contains(e.relatedTarget)) chat.classList.remove('drop'); });
+    chat.addEventListener('drop', (e) => { chat.classList.remove('drop'); const fs = [...(e.dataTransfer?.files || [])]; if (S.view === 'room' && fs.length) { e.preventDefault(); sendFiles(fs); } });
+    // ดูรูป: คัดลอก · ดาวน์โหลด · ปิด
+    $('vClose').onclick = () => ($('viewer').hidden = true);
+    $('vCopy').onclick = () => copyImage($('viewerImg').src);
+    $('vDown').onclick = () => downloadUrl($('viewerImg').src, $('viewerImg').dataset.name || 'image.png');
     $('btnCards').onclick = () => sheet('cardMenu', true);
     $('btnMenu').onclick = () => $('side').classList.toggle('open');
     $('btnNewRoom').onclick = () => openRoomForm(null);
@@ -712,7 +791,8 @@
 
     document.addEventListener('click', async (e) => {
       if (e.target.classList.contains('sheet')) { e.target.hidden = true; return; }
-      if (e.target.closest('#viewer')) { $('viewer').hidden = true; return; }
+      if (e.target.id === 'viewer' || e.target.id === 'viewerImg') { $('viewer').hidden = true; return; }
+      if (e.target.closest('#viewer')) return;
       const t = e.target.closest('[data-ch],[data-view],[data-card],[data-close],[data-act],[data-card-act],[data-img],[data-jump],[data-goto],[data-icon],[data-usefolder],[data-share],#btnLogout,#btnReset,#btnNotifPerm,#btnDriveShare');
       if (!t) { const b = e.target.closest('.bubble'); if (b) { const m = b.parentElement; document.querySelectorAll('.m.act').forEach((x) => x !== m && x.classList.remove('act')); m.classList.toggle('act'); } return; }
       const id = t.dataset.id ? +t.dataset.id : null;
@@ -725,11 +805,17 @@
       else if (t.dataset.act) {
         const m = S.rows.find((x) => x.id === id); if (!m) return;
         if (t.dataset.act === 'reply') { S.editing = null; S.reply = m; setCtx(`↩ ตอบกลับ ${m.author_name}: ${snippet(m)}`); }
+        else if (t.dataset.act === 'copy') {
+          const d = m.data || {};
+          if (m.kind === 'text') copyText(m.body);
+          else if (isViewableImage(mimeOf(d))) copyImage(api.fileUrl(d));
+          else copyText(d.web_link || api.fileUrl(d), 'คัดลอกลิงก์ไฟล์แล้ว');
+        }
         else if (t.dataset.act === 'edit') { S.reply = null; S.editing = m; $('txt').value = m.body; setCtx('✏️ กำลังแก้ไขข้อความ (Esc = ยกเลิก)'); }
         else if (t.dataset.act === 'delete') { if (confirm('ลบข้อความนี้?')) run('delete', { id }).catch(() => {}); }
         else if (t.dataset.act === 'pin') run('pin', { id, pinned: !m.pinned }).then(() => toast(m.pinned ? 'เลิกปักหมุดแล้ว' : '📌 ปักหมุดแล้ว')).catch(() => {});
       }
-      else if (t.dataset.img) { $('viewerImg').src = t.dataset.img; $('viewer').hidden = false; }
+      else if (t.dataset.img) { $('viewerImg').src = t.dataset.img; $('viewerImg').dataset.name = t.dataset.name || 'image.png'; $('viewer').hidden = false; }
       else if (t.dataset.jump) jump(+t.dataset.jump);
       else if (t.dataset.goto) { const ch = t.dataset.gch; if (ch === S.current && S.rows.some((r) => r.id === +t.dataset.goto)) { setView('room'); jump(+t.dataset.goto); } else openChannel(ch, +t.dataset.goto); }
       else if (t.dataset.share) shareFolder(t);

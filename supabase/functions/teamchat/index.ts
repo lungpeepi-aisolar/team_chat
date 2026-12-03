@@ -21,12 +21,15 @@ const env = (k: string, d = '') => Deno.env.get(k) ?? d;
 const db = createClient(env('SUPABASE_URL'), env('SUPABASE_SERVICE_ROLE_KEY'), { auth: { persistSession: false } });
 const BOT = env('TELEGRAM_BOT_TOKEN');
 const MAX_MB = Number(env('MAX_UPLOAD_MB', '20'));
+const EXT_MIME: Record<string, string> = { pdf: 'application/pdf', dwg: 'image/vnd.dwg', dxf: 'image/vnd.dxf', rar: 'application/vnd.rar', '7z': 'application/x-7z-compressed',
+  zip: 'application/zip', kmz: 'application/vnd.google-earth.kmz', kml: 'application/vnd.google-earth.kml+xml', heic: 'image/heic', mov: 'video/quicktime', mp4: 'video/mp4' };
 const KINDS = ['text', 'file', 'report', 'approval', 'checklist', 'workorder', 'appointment'];
 const KIND_LABEL: Record<string, string> = { report: '🏗️ รายงานหน้างาน', approval: '✅ ขออนุมัติ', checklist: '☑️ เช็กลิสต์', workorder: '🛠️ ใบงาน', appointment: '📅 นัดหมาย', file: '📎' };
 
 const CORS = {
   'access-control-allow-origin': '*',
-  'access-control-allow-headers': 'content-type, x-tg-init-data, x-team-pin, x-team-name, authorization, apikey',
+  'access-control-allow-headers': 'content-type, x-tg-init-data, x-team-pin, x-team-name, authorization, apikey, range',
+  'access-control-expose-headers': 'content-length, content-range, accept-ranges',
   'access-control-allow-methods': 'GET, POST, OPTIONS',
 };
 const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status, headers: { ...CORS, 'content-type': 'application/json; charset=utf-8' } });
@@ -363,9 +366,13 @@ Deno.serve(async (req) => {
       need(/^[\w-]{10,}$/.test(id), 'bad id');
       const hit = await q(db.from('tc_messages').select('id').contains('file_ids', [id]).limit(1)) as any[];
       need(hit.length, 'not found', 404); // ดูได้เฉพาะไฟล์ที่ส่งในแชท (ข้อความที่ลบแล้ว file_ids ว่าง)
-      const r = await fetch(`https://www.googleapis.com/drive/v3/files/${id}?alt=media&supportsAllDrives=true`, { headers: { authorization: 'Bearer ' + (await googleToken()) } });
+      // ส่ง Range ต่อ → เลื่อนดูวิดีโอ/เสียงได้
+      const range = req.headers.get('range');
+      const r = await fetch(`https://www.googleapis.com/drive/v3/files/${id}?alt=media&supportsAllDrives=true`, { headers: { authorization: 'Bearer ' + (await googleToken()), ...(range ? { range } : {}) } });
       need(r.ok, 'drive ' + r.status, r.status);
-      return new Response(r.body, { headers: { ...CORS, 'content-type': r.headers.get('content-type') || 'application/octet-stream', 'cache-control': 'private, max-age=86400' } });
+      const h: Record<string, string> = { ...CORS, 'content-type': r.headers.get('content-type') || 'application/octet-stream', 'cache-control': 'private, max-age=86400', 'accept-ranges': 'bytes' };
+      for (const k of ['content-length', 'content-range']) { const v = r.headers.get(k); if (v) h[k] = v; }
+      return new Response(r.body, { status: r.status, headers: h });
     }
 
     const me = await whoAmI(req);
@@ -377,7 +384,8 @@ Deno.serve(async (req) => {
       need(f instanceof File, 'ไม่มีไฟล์');
       need((f as File).size <= MAX_MB * 1048576, `ไฟล์ใหญ่เกิน ${MAX_MB} MB`);
       const ch = await room(String(fd.get('channel_id') || 'general'));
-      return json(await driveUpload(f as File, (f as File).name, (f as File).type, ch.drive_folder_id));
+      const file = f as File, ext = (file.name.split('.').pop() || '').toLowerCase();
+      return json(await driveUpload(file, file.name, file.type || EXT_MIME[ext] || 'application/octet-stream', ch.drive_folder_id));
     }
 
     const op = path.match(/^\/op\/(\w+)$/)?.[1];
