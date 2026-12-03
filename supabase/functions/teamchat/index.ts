@@ -290,11 +290,18 @@ const OPS: Record<string, (u: User, b: any) => Promise<unknown>> = {
     return q(db.from('tc_channels').update({ deleted_at: now() }).eq('id', id).select().single()); // ไฟล์ใน Drive ไม่ถูกลบ
   },
   async folder_create(u, { channel_id, job }) {
-    await room(channel_id); need(String(job || '').trim(), 'ใส่ชื่องาน');
+    const ch = await room(channel_id); need(String(job || '').trim(), 'ใส่ชื่องาน');
     const name = `${String(job).trim().slice(0, 80)} - ${u.name}`;
     const f = await driveCreateFolder(name);
     const row = await q(db.from('tc_folders').insert({ channel_id, name, drive_id: f.id, web_link: f.webViewLink, created_by: u.id, created_by_name: u.name }).select().single());
     await db.from('tc_channels').update({ drive_folder_id: f.id }).eq('id', channel_id);
+    // แจ้งกลุ่มทีมว่าใครสร้างโฟลเดอร์อะไร + ปุ่มเปิดใน Drive / เปิดแอป
+    const chat = env('TELEGRAM_CHAT_ID'), link = env('TELEGRAM_APP_LINK');
+    if (chat) tg('sendMessage', {
+      chat_id: chat, parse_mode: 'HTML',
+      text: `📁 <b>${htmlEsc(u.name)}</b> สร้างโฟลเดอร์\n<b>${htmlEsc(name)}</b>\nห้อง ${htmlEsc(ch.icon)} ${htmlEsc(ch.name)}`,
+      reply_markup: { inline_keyboard: [[{ text: 'เปิดใน Drive', url: f.webViewLink }, ...(link ? [{ text: 'เปิด Team Chat', url: link }] : [])]] },
+    }).catch(() => {});
     return row;
   },
   async use_folder(_u, { channel_id, drive_id }) {
