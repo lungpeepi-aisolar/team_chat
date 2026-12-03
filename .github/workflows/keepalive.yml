@@ -1,0 +1,21 @@
+# Team Chat - กัน Supabase แพ็กเกจฟรีพัก project (ไม่มีการใช้งาน 7 วัน = ถูกพัก) · โดย ลุงพี
+# เรียกฐานข้อมูลด้วย anon key (ค่าสาธารณะ อยู่ใน web/config.js อยู่แล้ว) ทุก 2 วัน
+name: Keep Supabase awake
+on:
+  schedule:
+    - cron: '17 1 */2 * *'   # ทุก 2 วัน 08:17 น. เวลาไทย
+  workflow_dispatch: {}
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Ping database + Edge Function
+        run: |
+          URL=$(grep -oE "https://[a-z0-9]+\.supabase\.co" web/config.js | head -1)
+          KEY=$(grep -oE "anonKey: '[^']+'" web/config.js | cut -d"'" -f2)
+          code=$(curl -s -o /dev/null -w "%{http_code}" -H "apikey: $KEY" "$URL/rest/v1/tc_channels?select=id&limit=1")
+          echo "database: $code"
+          fn=$(curl -s -o /dev/null -w "%{http_code}" -X POST "$URL/functions/v1/teamchat/op/hello" -H "content-type: application/json" -d '{}')
+          echo "edge function: $fn (401 = ปกติ)"
+          test "$code" = "200"
