@@ -3,7 +3,7 @@
 // การเขียนทุกอย่างผ่าน api.op(ชื่อ, ข้อมูล) — โหมดตัวอย่างทำในเครื่อง · ของจริงส่งไป Edge Function /op/<ชื่อ> (กติกาเดียวกัน)
 (() => {
   'use strict';
-  const VERSION = '0.1.0';
+  const VERSION = '0.1.1';
   const CFG = window.TC_CONFIG || {};
   const TG = window.Telegram && Telegram.WebApp && Telegram.WebApp.initData ? Telegram.WebApp : null;
   const $ = (id) => document.getElementById(id);
@@ -197,8 +197,9 @@
         if (approver !== undefined) m.approver = !!approver;
         return put('tc_members', m);
       },
-      drive_share(u) {
-        need(rules.isAdmin(u), 'เฉพาะผู้ดูแลเท่านั้น');
+      drive_share(u, { drive_id } = {}) {
+        const f = drive_id && db.folders.find((x) => x.drive_id === drive_id);
+        need(f ? rules.isAdmin(u) || f.created_by === u.id : rules.isAdmin(u), f ? 'แชร์ได้เฉพาะผู้สร้างโฟลเดอร์หรือผู้ดูแล' : 'แชร์โฟลเดอร์หลักได้เฉพาะผู้ดูแล');
         return { owner: 'peerapong@proinventive.co.th (ตัวอย่าง)', link: null, results: [{ target: 'proinventive.co.th', ok: true }] };
       },
       setting(u, { key, value }) {
@@ -412,7 +413,7 @@
         ${rules.canDeleteMsg(me, m) ? `<button data-act="delete" data-id="${m.id}">🗑 ลบ</button>` : ''}</div>`;
     return `<div class="m ${mine ? 'mine' : ''} ${S.highlight === m.id ? 'hl' : ''}" id="m${m.id}"><div class="bubble">
       ${m.pinned ? `<div class="pin-mark">📌 ปักหมุด${m.pinned_by ? ' โดย ' + esc(m.pinned_by) : ''}</div>` : ''}
-      ${mine ? '' : `<div class="who">${esc(m.author_name)}${m.source === 'telegram' ? '<span class="src">via Telegram</span>' : ''}</div>`}
+      ${mine ? '' : `<div class="who">${esc(m.author_name)}${m.source === 'telegram' ? `<span class="src">via Telegram${m.data?.via === 'private' ? ' (ส่วนตัว)' : ''}</span>` : ''}</div>`}
       ${quote}${inner}<div class="meta">${m.edited_at && !m.deleted_at ? 'แก้ไขแล้ว · ' : ''}${fmtTime(m.created_at)}</div></div>${acts}</div>`;
   }
 
@@ -433,11 +434,24 @@
   function showPanel(html) { $('msgs').hidden = true; $('panel').hidden = false; $('panel').innerHTML = html; }
   function hidePanel() { $('panel').hidden = true; $('msgs').hidden = false; }
 
+  const canShare = (f) => rules.isAdmin(me) || f.created_by === me.id;
+  const shareBtn = (id) => `<button type="button" class="mini" data-share="${esc(id)}" title="ให้ทุกคนในบริษัทเปิดได้">🔗 แชร์ให้ทีม</button>`;
+  async function shareFolder(btn) {
+    const id = btn.dataset.share; btn.disabled = true; const old = btn.textContent; btn.textContent = 'กำลังแชร์…';
+    try {
+      const r = await run('drive_share', id === 'root' ? {} : { drive_id: id });
+      const ok = r.results.filter((x) => x.ok).map((x) => x.target), bad = r.results.filter((x) => !x.ok);
+      toast(ok.length ? `✔ แชร์ให้ ${ok.join(', ')} แล้ว` + (bad.length ? ` · ✖ ${bad.map((x) => x.target + ': ' + x.error).join(' · ')}` : '') : '✖ ' + bad.map((x) => x.error).join(' · '), 6000);
+      btn.textContent = ok.length ? '✔ แชร์แล้ว' : old;
+    } catch { btn.textContent = old; } finally { btn.disabled = false; }
+  }
+
   function renderFolders() {
     const byRoom = S.channels.map((c) => ({ c, fs: S.folders.filter((f) => f.channel_id === c.id) })).filter((x) => x.fs.length);
     const root = CFG.driveRootUrl ? `<a href="${esc(CFG.driveRootUrl)}" target="_blank" rel="noopener">เปิดโฟลเดอร์หลักใน Drive ↗</a>` : '';
-    showPanel(`<div class="box"><p class="hint" style="margin:0">โฟลเดอร์ย่อยใน Google Drive บริษัท ที่สร้างผ่าน Team Chat · ตั้งชื่อแบบ <b>[ชื่องาน] - [ผู้สร้าง]</b> · ${api.mode === 'demo' ? 'โหมดตัวอย่าง: ยังไม่ได้สร้างใน Drive จริง' : root}</p></div>
-      ${byRoom.length ? byRoom.map(({ c, fs }) => `<div class="box"><h3>${esc(c.icon)} ${esc(c.name)}</h3>${fs.map((f) => `<div class="list-row"><span style="font-size:22px">📁</span><div class="grow"><b>${esc(f.name)}</b><small>สร้าง ${fmtDay(f.created_at)}${c.drive_folder_id === f.drive_id ? ' · ● ใช้เก็บไฟล์ของห้องนี้' : ''}</small></div>${f.web_link ? `<a href="${esc(f.web_link)}" target="_blank" rel="noopener">เปิด ↗</a>` : '<small>(ตัวอย่าง)</small>'}<button class="mini" data-ch="${esc(c.id)}">ไปที่ห้อง</button></div>`).join('')}</div>`).join('')
+    const rootShare = rules.isAdmin(me) ? `<div class="list-row"><span style="font-size:22px">🗂️</span><div class="grow"><b>Team Chat (โฟลเดอร์หลัก)</b><small>แชร์ครั้งเดียว ทุกโฟลเดอร์ข้างในได้สิทธิ์ตาม</small></div>${shareBtn('root')}</div>` : '';
+    showPanel(`<div class="box"><p class="hint" style="margin:0">โฟลเดอร์ย่อยใน Google Drive บริษัท ที่สร้างผ่าน Team Chat · ตั้งชื่อแบบ <b>[ชื่องาน] - [ผู้สร้าง]</b> · ${api.mode === 'demo' ? 'โหมดตัวอย่าง: ยังไม่ได้สร้างใน Drive จริง' : root}</p>${rootShare}</div>
+      ${byRoom.length ? byRoom.map(({ c, fs }) => `<div class="box"><h3>${esc(c.icon)} ${esc(c.name)}</h3>${fs.map((f) => `<div class="list-row"><span style="font-size:22px">📁</span><div class="grow"><b>${esc(f.name)}</b><small>สร้าง ${fmtDay(f.created_at)}${c.drive_folder_id === f.drive_id ? ' · ● ใช้เก็บไฟล์ของห้องนี้' : ''}</small></div>${f.web_link ? `<a href="${esc(f.web_link)}" target="_blank" rel="noopener">เปิด ↗</a>` : '<small>(ตัวอย่าง)</small>'}${canShare(f) ? shareBtn(f.drive_id) : ''}<button class="mini" data-ch="${esc(c.id)}">ไปที่ห้อง</button></div>`).join('')}</div>`).join('')
         : '<div class="empty">ยังไม่มีโฟลเดอร์ — เข้าห้องแล้วกด 📁 ด้านบนเพื่อสร้าง</div>'}`);
   }
 
@@ -640,7 +654,7 @@
   function renderFolderSheet() {
     const c = room(); if (!c) return;
     const fs = S.folders.filter((f) => f.channel_id === c.id);
-    $('folderList').innerHTML = fs.length ? fs.map((f) => `<div class="list-row"><input type="radio" name="useFolder" data-usefolder="${esc(f.drive_id)}" ${c.drive_folder_id === f.drive_id ? 'checked' : ''} style="width:auto"><div class="grow"><b>${esc(f.name)}</b><small>สร้าง ${fmtDay(f.created_at)} โดย ${esc(f.created_by_name)}</small></div>${f.web_link ? `<a href="${esc(f.web_link)}" target="_blank" rel="noopener">เปิด ↗</a>` : '<small>(ตัวอย่าง)</small>'}</div>`).join('')
+    $('folderList').innerHTML = fs.length ? fs.map((f) => `<div class="list-row"><input type="radio" name="useFolder" data-usefolder="${esc(f.drive_id)}" ${c.drive_folder_id === f.drive_id ? 'checked' : ''} style="width:auto"><div class="grow"><b>${esc(f.name)}</b><small>สร้าง ${fmtDay(f.created_at)} โดย ${esc(f.created_by_name)}</small></div>${f.web_link ? `<a href="${esc(f.web_link)}" target="_blank" rel="noopener">เปิด ↗</a>` : '<small>(ตัวอย่าง)</small>'}${canShare(f) ? shareBtn(f.drive_id) : ''}</div>`).join('')
       : '<p class="hint">ห้องนี้ยังไม่มีโฟลเดอร์ — ไฟล์จะเข้าโฟลเดอร์หลักของ Team Chat</p>';
     const job = $('fFolder').elements.job.value.trim();
     $('folderPreview').textContent = `${job || '[ชื่องาน]'} - ${me.name}`;
@@ -699,7 +713,7 @@
     document.addEventListener('click', async (e) => {
       if (e.target.classList.contains('sheet')) { e.target.hidden = true; return; }
       if (e.target.closest('#viewer')) { $('viewer').hidden = true; return; }
-      const t = e.target.closest('[data-ch],[data-view],[data-card],[data-close],[data-act],[data-card-act],[data-img],[data-jump],[data-goto],[data-icon],[data-usefolder],#btnLogout,#btnReset,#btnNotifPerm');
+      const t = e.target.closest('[data-ch],[data-view],[data-card],[data-close],[data-act],[data-card-act],[data-img],[data-jump],[data-goto],[data-icon],[data-usefolder],[data-share],#btnLogout,#btnReset,#btnNotifPerm,#btnDriveShare');
       if (!t) { const b = e.target.closest('.bubble'); if (b) { const m = b.parentElement; document.querySelectorAll('.m.act').forEach((x) => x !== m && x.classList.remove('act')); m.classList.toggle('act'); } return; }
       const id = t.dataset.id ? +t.dataset.id : null;
       if (t.dataset.ch) openChannel(t.dataset.ch);
@@ -718,6 +732,7 @@
       else if (t.dataset.img) { $('viewerImg').src = t.dataset.img; $('viewer').hidden = false; }
       else if (t.dataset.jump) jump(+t.dataset.jump);
       else if (t.dataset.goto) { const ch = t.dataset.gch; if (ch === S.current && S.rows.some((r) => r.id === +t.dataset.goto)) { setView('room'); jump(+t.dataset.goto); } else openChannel(ch, +t.dataset.goto); }
+      else if (t.dataset.share) shareFolder(t);
       else if (t.dataset.usefolder) run('use_folder', { channel_id: S.current, drive_id: t.dataset.usefolder }).then((c) => { onChange('tc_channels', 'UPDATE', c); toast('ไฟล์ของห้องนี้จะเก็บในโฟลเดอร์ที่เลือก'); }).catch(() => {});
       else if (t.id === 'btnLogout') { saveMe(null); location.reload(); }
       else if (t.id === 'btnReset' && confirm('ล้างข้อมูลตัวอย่างทั้งหมดในเครื่องนี้?')) api.reset();

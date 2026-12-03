@@ -168,8 +168,21 @@ async function notify(m: any) {
 
 async function fromTelegram(update: any) {
   const msg = update.message;
-  if (!msg || String(msg.chat?.id) !== env('TELEGRAM_CHAT_ID')) return;
+  if (!msg) return;
   const u = msg.from || {};
+  // แชทส่วนตัวกับบอท: สมาชิกกลุ่มทีมส่งเข้าห้อง "ทั่วไป" ได้ (และส่งต่อเข้ากลุ่มให้ทุกคนเห็น) · คำสั่ง /… = ตอบวิธีใช้
+  const isPrivate = msg.chat?.type === 'private';
+  if (isPrivate) {
+    const appLink = env('TELEGRAM_APP_LINK');
+    if ((msg.text || '').startsWith('/')) {
+      await tg('sendMessage', { chat_id: msg.chat.id, text: `พิมพ์ข้อความหรือส่งรูปที่นี่ = เข้า Team Chat ห้อง "ทั่วไป"${appLink ? `\nเปิดแอป: ${appLink}` : ''}` });
+      return;
+    }
+    if (!(await isGroupMember(u.id))) {
+      await tg('sendMessage', { chat_id: msg.chat.id, text: 'ใช้ได้เฉพาะสมาชิกกลุ่มทีม' });
+      return;
+    }
+  } else if (String(msg.chat?.id) !== env('TELEGRAM_CHAT_ID')) return;
   const chId = env('TELEGRAM_CHANNEL', 'general');
   const row: any = {
     channel_id: chId, author_id: 'tg:' + u.id,
@@ -187,7 +200,13 @@ async function fromTelegram(update: any) {
       row.file_ids = fileIdsOf(row.data);
     }
   }
-  if (row.body || row.kind === 'file') await db.from('tc_messages').insert(row);
+  if (!(row.body || row.kind === 'file')) return;
+  if (isPrivate) row.data = { ...row.data, via: 'private' };
+  const { data: saved } = await db.from('tc_messages').insert(row).select().single();
+  if (isPrivate && saved) {
+    await notify({ ...saved, source: 'app' }).catch(() => {}); // ให้คนในกลุ่มเห็นด้วย
+    await tg('sendMessage', { chat_id: msg.chat.id, text: '✅ ส่งเข้า Team Chat ห้อง "ทั่วไป" แล้ว', reply_to_message_id: msg.message_id });
+  }
 }
 
 // ───────── คำสั่งเขียน ─────────
@@ -303,9 +322,17 @@ const OPS: Record<string, (u: User, b: any) => Promise<unknown>> = {
   },
   // แชร์โฟลเดอร์หลัก Team Chat ให้ทีม (โฟลเดอร์ย่อย/ไฟล์ข้างในได้สิทธิ์ตามโดยอัตโนมัติ)
   // DRIVE_SHARE = "proinventive.co.th,someone@gmail.com" (ไม่มี @ = ทั้งโดเมน) · ค่าเริ่ม proinventive.co.th
-  async drive_share(u) {
-    const R = await rulesFor(u); need(R.isAdmin, 'เฉพาะผู้ดูแลเท่านั้น', 403);
-    const id = env('DRIVE_FOLDER_ID'); need(id, 'ยังไม่ได้ตั้ง DRIVE_FOLDER_ID');
+  // drive_id ว่าง = โฟลเดอร์หลัก (เฉพาะผู้ดูแล) · drive_id ของโฟลเดอร์ห้อง = ผู้สร้างโฟลเดอร์หรือผู้ดูแล
+  async drive_share(u, { drive_id } = {}) {
+    const R = await rulesFor(u);
+    let id = env('DRIVE_FOLDER_ID');
+    if (drive_id && drive_id !== id) {
+      const f = await q(db.from('tc_folders').select('drive_id,created_by').eq('drive_id', drive_id).maybeSingle()) as any;
+      need(f, 'ไม่พบโฟลเดอร์ใน Team Chat', 404);
+      need(R.isAdmin || f.created_by === u.id, 'แชร์ได้เฉพาะผู้สร้างโฟลเดอร์หรือผู้ดูแล', 403);
+      id = f.drive_id;
+    } else need(R.isAdmin, 'แชร์โฟลเดอร์หลักได้เฉพาะผู้ดูแล', 403);
+    need(id, 'ยังไม่ได้ตั้ง DRIVE_FOLDER_ID');
     const H = { authorization: 'Bearer ' + (await googleToken()), 'content-type': 'application/json' };
     const info = await (await fetch(`https://www.googleapis.com/drive/v3/files/${id}?supportsAllDrives=true&fields=name,webViewLink,owners(emailAddress)`, { headers: H })).json();
     const results: { target: string; ok: boolean; error?: string }[] = [];
