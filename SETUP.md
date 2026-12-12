@@ -58,9 +58,17 @@
 | `TELEGRAM_CHAT_ID` | ไอดีกลุ่ม (-100…) |
 | `TELEGRAM_WEBHOOK_SECRET` | ตั้งเอง ภาษาอังกฤษ/ตัวเลข 20 ตัวขึ้นไป |
 | `TELEGRAM_APP_LINK` | `https://t.me/<ชื่อบอท>/chat` |
-| `ADMIN_IDS` | `tg:<ไอดีตัวเอง>` (หลายคนคั่นด้วย ,) |
-| `TEAM_PIN` | รหัสทีมสำหรับเปิดจากเบราว์เซอร์ (ไม่ใส่ = ใช้ได้เฉพาะใน Telegram) |
+| `ADMIN_IDS` | `tg:<ไอดีตัวเอง>` (หลายคนคั่นด้วย ,) — ผู้ดูแลฝั่ง Telegram |
+| `ADMIN_EMAILS` | (ไม่บังคับ) `peerapong@proinventive.co.th,lungpee0945@gmail.com` — ผู้ดูแลฝั่งอีเมลเสริม |
+| `APP_URL` | (ไม่บังคับ) `https://teamchat-eih.pages.dev` — ใช้ทำลิงก์เชิญผู้ใช้ |
 | `GOOGLE_CLIENT_ID` `GOOGLE_CLIENT_SECRET` `GOOGLE_REFRESH_TOKEN` `DRIVE_FOLDER_ID` | จาก google-token.bat |
+
+## ขั้นที่ 5.5 · ผู้ใช้ทางอีเมล (Supabase Auth) ✋ — เฉพาะรายชื่อ 7 อีเมลเท่านั้นที่เข้าแอปทางเบราว์เซอร์ได้
+1. เปิด SQL Editor: https://supabase.com/dashboard/project/emlwnczeckucjycwjzmd/sql/new → เปิดไฟล์ `F:\LocalAI\teamchat\supabase\migration-team-allowlist.sql` → คัดลอกทั้งหมด → **Run** (ต้องขึ้น Success) — เพิ่มคอลัมน์ห้อง/โฟลเดอร์แบบเฉพาะคนที่เลือก + รายชื่อ 7 อีเมล + เปลี่ยนสิทธิ์อ่านจาก anon เป็นผู้ใช้ทีมเท่านั้น
+2. ตั้งค่า URL ของ Auth: https://supabase.com/dashboard/project/emlwnczeckucjycwjzmd/auth/url-configuration → **Site URL** = `https://teamchat-eih.pages.dev` และ **Redirect URLs** เพิ่ม `https://teamchat-eih.pages.dev/**`
+3. สร้างบัญชีผู้ดูแล 2 คนก่อน: https://supabase.com/dashboard/project/emlwnczeckucjycwjzmd/auth/users → **Add user** → ใส่อีเมล + ตั้งรหัสผ่านชั่วคราว → ติ๊ก **Auto Confirm User** → Create · ทำกับ `peerapong@proinventive.co.th` และ `lungpee0945@gmail.com` (ส่งรหัสชั่วคราวให้ผู้ใช้เปลี่ยนเองภายหลัง)
+4. หลังจากอัป Edge Function + เว็บรุ่นใหม่แล้ว ผู้ดูแลล็อกอินด้วยอีเมลได้เลย และเชิญอีก 5 คนจาก ⚙️ สิทธิ์และการตั้งค่า ในแอปได้ (ระบบส่งอีเมลตั้งรหัสผ่าน) — หรือสร้างในหน้า Auth Users แบบข้อ 3 ก็ได้ อีเมลต้องตรงกับรายชื่อในฐานข้อมูลจึงจะเข้าแอปได้
+   ⚠ ทางเข้า Telegram (Mini App/กลุ่ม) ไม่เปลี่ยนแปลง — สมาชิกกลุ่มยังเข้าเหมือนเดิม ไม่ต้องสร้างบัญชีอีเมลให้ฝั่ง Telegram
 
 ## ขั้นที่ 6 · อัป Edge Function ✋ (2 นาที)
 1. ดับเบิลคลิก `F:\LocalAI\teamchat\deploy-function.bat` → ครั้งแรกเบราว์เซอร์เปิดให้ล็อกอิน Supabase → กดยืนยัน

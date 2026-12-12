@@ -3,12 +3,20 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="description" content="Team Chat — แชททีม ProInventive: ห้องแชท การ์ดรายงานหน้างาน ขออนุมัติ ใบงาน และโฟลเดอร์เอกสาร Google Drive ของทีม">
+<meta name="theme-color" content="#2b8be8">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Team Chat — แชททีม">
+<meta property="og:description" content="ห้องแชททีม · การ์ดหน้างาน · โฟลเดอร์ Drive ของบริษัท (เฉพาะสมาชิกทีม)">
 <title>Team Chat</title>
 <link rel="icon" href="icon.png">
-<link rel="stylesheet" href="style.css?v=0.1.2">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Sarabun:wght@400;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css?v=0.2.0">
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.4/dist/umd/supabase.min.js"></script>
-<script src="config.js?v=0.1.2"></script>
+<script src="config.js?v=0.2.0"></script>
 </head>
 <body>
 <div class="app" id="app">
@@ -31,11 +39,11 @@
       <button class="icon-btn only-mobile" id="btnMenu" aria-label="ห้องแชท">☰</button>
       <div class="top-title"><span id="chIcon">💬</span> <b id="chName">ทั่วไป</b><small id="chSub"></small></div>
       <div class="top-actions" id="roomActions">
-        <button class="icon-btn" id="btnSearch" title="ค้นหา">🔍</button>
-        <button class="icon-btn" id="btnPins" title="ข้อความที่ปักหมุด">📌<sup id="pinCount"></sup></button>
-        <button class="icon-btn" id="btnBell" title="แจ้งเตือนห้องนี้">🔔</button>
-        <button class="icon-btn" id="btnFolder" title="โฟลเดอร์ Google Drive ของห้อง">📁</button>
-        <button class="icon-btn" id="btnRoomMenu" title="ตั้งค่าห้อง">⋯</button>
+        <button class="icon-btn" id="btnSearch" title="ค้นหา" aria-label="🔍 ค้นหา">🔍</button>
+        <button class="icon-btn" id="btnPins" title="ข้อความที่ปักหมุด" aria-label="📌 ข้อความที่ปักหมุด">📌<sup id="pinCount"></sup></button>
+        <button class="icon-btn" id="btnBell" title="แจ้งเตือนห้องนี้" aria-label="🔔 แจ้งเตือนห้องนี้">🔔</button>
+        <button class="icon-btn" id="btnFolder" title="โฟลเดอร์ Google Drive ของห้อง" aria-label="📁 โฟลเดอร์ของห้อง">📁</button>
+        <button class="icon-btn" id="btnRoomMenu" title="ตั้งค่าห้อง" aria-label="⋯ ตั้งค่าห้อง">⋯</button>
       </div>
     </header>
     <div class="searchbar" id="searchBar" hidden>
@@ -51,10 +59,10 @@
     <div class="ctx-bar" id="ctxBar" hidden><span id="ctxText"></span><button class="mini" id="ctxCancel">✕</button></div>
 
     <footer class="composer" id="composer">
-      <button class="icon-btn" id="btnAttach" title="แนบไฟล์ทุกชนิด → Google Drive (หรือ Ctrl+V วางรูป · ลากไฟล์มาวาง)">📎</button>
-      <button class="icon-btn" id="btnCards" title="การ์ด (UI ที่ออกแบบเอง)">➕</button>
+      <button class="icon-btn" id="btnAttach" title="แนบไฟล์ทุกชนิด → Google Drive (หรือ Ctrl+V วางรูป · ลากไฟล์มาวาง)" aria-label="📎 แนบไฟล์">📎</button>
+      <button class="icon-btn" id="btnCards" title="การ์ด (UI ที่ออกแบบเอง)" aria-label="➕ ส่งการ์ด">➕</button>
       <textarea id="txt" rows="1" placeholder="พิมพ์ข้อความ… (Ctrl+V วางรูปได้)"></textarea>
-      <button class="send" id="btnSend" title="ส่ง">➤</button>
+      <button class="send" id="btnSend" title="ส่ง" aria-label="➤ ส่ง">➤</button>
       <input type="file" id="file" hidden multiple>
     </footer>
   </main>
@@ -62,7 +70,7 @@
 
 <!-- เมนูการ์ด -->
 <div class="sheet" id="cardMenu" hidden>
-  <div class="sheet-body">
+  <div class="sheet-body" role="dialog" aria-modal="true" aria-label="เลือกการ์ด">
     <h3>เลือกการ์ด</h3>
     <button class="menu-item" data-card="report">🏗️ <div><b>รายงานหน้างาน</b><small>วันที่ · ช่าง · ความคืบหน้า % · หลายรูป</small></div></button>
     <button class="menu-item" data-card="approval">✅ <div><b>ขออนุมัติ</b><small>ผู้มีสิทธิ์กดอนุมัติ/ไม่อนุมัติในแชท</small></div></button>
@@ -74,14 +82,21 @@
 </div>
 
 <!-- ฟอร์มการ์ด (สร้างเนื้อหาจาก app.js) -->
-<div class="sheet" id="cardForm" hidden><form class="sheet-body" id="fCard"></form></div>
+<div class="sheet" id="cardForm" hidden><form class="sheet-body" id="fCard" role="dialog" aria-modal="true"></form></div>
 
 <!-- ห้องแชท: สร้าง/แก้ -->
 <div class="sheet" id="roomForm" hidden>
-  <form class="sheet-body" id="fRoom">
+  <form class="sheet-body" id="fRoom" role="dialog" aria-modal="true">
     <h3 id="roomFormTitle">ห้องใหม่</h3>
     <label>ชื่อห้อง (เช่น ชื่อโปรเจกต์/ไซต์)<input name="name" required maxlength="60" placeholder="เช่น ไซต์ C โรงงานลำพูน"></label>
     <label>ไอคอน<div class="emoji-pick" id="emojiPick"></div></label>
+    <fieldset class="vis-box">
+      <legend>ใครเห็นห้องนี้ได้บ้าง</legend>
+      <label class="chk"><input type="radio" name="vis" value="all" checked> ทุกคนในทีม</label>
+      <label class="chk"><input type="radio" name="vis" value="selected"> เฉพาะคนที่เลือก</label>
+      <div class="member-pick" id="roomMemberPick" hidden></div>
+      <p class="hint">ผู้สร้างห้องและผู้ดูแลเห็นห้องนี้เสมอ · ห้องแบบเฉพาะคนที่เลือกจะไม่แสดงกับคนอื่น (และเปิดไฟล์ในห้องไม่ได้)</p>
+    </fieldset>
     <label class="chk"><input type="checkbox" name="notify" checked> แจ้งข้อความใหม่ของห้องนี้เข้ากลุ่ม Telegram</label>
     <label class="chk" id="roomFolderRow"><input type="checkbox" name="folder"> สร้างโฟลเดอร์เก็บไฟล์ใน Google Drive บริษัทเลย</label>
     <div class="row">
@@ -94,24 +109,40 @@
 
 <!-- โฟลเดอร์ของห้อง -->
 <div class="sheet" id="folderSheet" hidden>
-  <form class="sheet-body" id="fFolder">
-    <h3>📁 โฟลเดอร์ Google Drive ของห้อง</h3>
+  <form class="sheet-body" id="fFolder" role="dialog" aria-modal="true">
+    <h3 id="folderFormTitle">📁 โฟลเดอร์ Google Drive ของห้อง</h3>
     <div id="folderList"></div>
-    <label>สร้างโฟลเดอร์ใหม่ — ชื่องาน<input name="job" maxlength="80" placeholder="เช่น ติดตั้งโซลาร์ 50 kW"></label>
+    <label>ชื่องาน<input name="job" maxlength="80" placeholder="เช่น ติดตั้งโซลาร์ 50 kW"></label>
     <p class="hint">ชื่อในไดรฟ์จะเป็น <b id="folderPreview">[ชื่องาน] - [ผู้สร้าง]</b> · ไฟล์ที่แนบในห้องนี้จะเข้าโฟลเดอร์ที่เลือก ●</p>
-    <div class="row"><button type="button" class="ghost" data-close>ปิด</button><button class="primary">สร้างโฟลเดอร์</button></div>
+    <fieldset class="vis-box">
+      <legend>ใครเห็นโฟลเดอร์นี้ได้บ้าง</legend>
+      <label class="chk"><input type="radio" name="fvis" value="all" checked> ตามห้องนี้ (ทุกคนในห้อง)</label>
+      <label class="chk"><input type="radio" name="fvis" value="selected"> เฉพาะคนที่เลือก</label>
+      <div class="member-pick" id="folderMemberPick" hidden></div>
+      <p class="hint">โฟลเดอร์จะไม่แสดงให้คนที่มองไม่เห็นห้องนี้อยู่แล้ว · ผู้สร้างโฟลเดอร์และผู้ดูแลเห็นเสมอ</p>
+    </fieldset>
+    <div class="row">
+      <button type="button" class="ghost" id="btnFolderEditCancel" hidden>เลิกแก้ไข</button>
+      <span style="flex:1"></span>
+      <button type="button" class="ghost" data-close>ปิด</button><button class="primary" id="folderSubmitBtn">สร้างโฟลเดอร์</button>
+    </div>
   </form>
 </div>
 
 <!-- เข้าใช้ (เปิดนอก Telegram) -->
 <div class="sheet" id="loginForm" hidden>
-  <form class="sheet-body" id="fLogin">
+  <form class="sheet-body" id="fLogin" role="dialog" aria-modal="true">
     <h3>เข้าใช้ Team Chat</h3>
-    <p class="hint" id="loginHint">เปิดจากเบราว์เซอร์ทั่วไป — ใส่ชื่อที่จะแสดงในแชท</p>
-    <label>ชื่อของคุณ<input name="name" required maxlength="40"></label>
-    <label id="pinRow">รหัสทีม<input name="pin" type="password" autocomplete="off"></label>
-    <label id="roleRow">บทบาท (เฉพาะโหมดตัวอย่าง)<select name="role"><option value="admin">ผู้ดูแล (admin)</option><option value="member">สมาชิก</option></select></label>
-    <div class="row"><button class="primary">เข้าใช้</button></div>
+    <p class="hint" id="loginHint">เข้าสู่ระบบด้วยอีเมลและรหัสผ่านของทีม</p>
+    <div id="loginFieldsAuth">
+      <label>อีเมล<input name="email" type="email" required maxlength="80" autocomplete="username" placeholder="you@proinventive.co.th"></label>
+      <label>รหัสผ่าน<input name="password" type="password" required autocomplete="current-password"></label>
+    </div>
+    <div id="loginFieldsDemo" hidden>
+      <label>บัญชีผู้ใช้ (โหมดตัวอย่าง)<select name="demoUser" id="demoUserSel"></select></label>
+    </div>
+    <p class="hint" id="loginError" role="alert"></p>
+    <div class="row"><button class="primary" id="loginSubmit">เข้าใช้</button></div>
   </form>
 </div>
 
@@ -120,7 +151,8 @@
   <div class="viewer-bar"><button id="vCopy">📋 คัดลอกรูป</button><button id="vDown">⬇ ดาวน์โหลด</button><button id="vClose">✕ ปิด</button></div>
 </div>
 <div class="toast" id="toast" hidden></div>
+<noscript><p style="padding:16px;text-align:center">Team Chat ต้องเปิด JavaScript จึงจะใช้งานได้ครับ</p></noscript>
 
-<script src="app.js?v=0.1.2"></script>
+<script src="app.js?v=0.2.0"></script>
 </body>
 </html>

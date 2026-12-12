@@ -3,7 +3,7 @@
 // การเขียนทุกอย่างผ่าน api.op(ชื่อ, ข้อมูล) — โหมดตัวอย่างทำในเครื่อง · ของจริงส่งไป Edge Function /op/<ชื่อ> (กติกาเดียวกัน)
 (() => {
   'use strict';
-  const VERSION = '0.1.2';
+  const VERSION = '0.2.0';
   const CFG = window.TC_CONFIG || {};
   const TG = window.Telegram && Telegram.WebApp && Telegram.WebApp.initData ? Telegram.WebApp : null;
   const $ = (id) => document.getElementById(id);
@@ -18,11 +18,37 @@
   const today = () => { const d = new Date(); return new Date(d - d.getTimezoneOffset() * 60e3).toISOString().slice(0, 10); };
 
   // ───────────── กติกาสิทธิ์ (ชุดเดียวกับ Edge Function) ─────────────
-  function makeRules(getMembers, getSettings) {
+  // บัญชีตัวอย่าง (โหมด demo เท่านั้น — ของจริงรายชื่ออยู่ใน tc_members ของ Supabase)
+  const DEMO_ACCOUNTS = [
+    { email: 'peerapong@proinventive.co.th', name: 'Peerapong', role: 'admin' },
+    { email: 'lungpee0945@gmail.com', name: 'Lungpee', role: 'admin' },
+    { email: 'athit@proinventive.co.th', name: 'Athit', role: 'member' },
+    { email: 'chakphanu@proinventive.co.th', name: 'Chakphanu', role: 'member' },
+    { email: 'poonsak@proinventive.co.th', name: 'Poonsak', role: 'member' },
+    { email: 'waraporn@proinventive.co.th', name: 'Waraporn', role: 'member' },
+    { email: 'sudarat@proinventive.co.th', name: 'Sudarat', role: 'member' },
+  ];
+  function makeRules(getMembers, getSettings, getRoomMembers = () => [], getFolderMembers = () => []) {
     const mem = (id) => getMembers().find((m) => m.user_id === id) || { role: 'member' };
+    const picked = (rows, key, val, uid) => rows.filter((r) => r[key] === val).some((r) => r.user_id === uid);
     const R = {
-      isAdmin: (u) => mem(u.id).role === 'admin',
-      canEditRoom: (u, ch) => R.isAdmin(u) || ch.created_by === u.id,
+      isAdmin: (u) => !!u && mem(u.id).role === 'admin',
+      canEditRoom: (u, ch) => !!u && !!ch && (R.isAdmin(u) || ch.created_by === u.id),
+      canSeeRoom(u, ch) {
+        if (!u || !ch || ch.deleted_at) return false;
+        if (R.isAdmin(u) || ch.created_by === u.id) return true;
+        if ((ch.visibility || 'all') !== 'selected') return true;
+        return picked(getRoomMembers(), 'channel_id', ch.id, u.id);
+      },
+      canSeeFolder(u, f, roomOf) {
+        if (!u || !f || f.deleted_at) return false;
+        const ch = roomOf ? roomOf(f.channel_id) : null;
+        if (ch !== undefined && ch !== null && !R.canSeeRoom(u, ch)) return false;
+        if (R.isAdmin(u) || f.created_by === u.id) return true;
+        if ((f.visibility || 'all') !== 'selected') return true;
+        return picked(getFolderMembers(), 'folder_id', f.id, u.id);
+      },
+      canEditFolder: (u, f) => !!u && !!f && (R.isAdmin(u) || f.created_by === u.id),
       canApprove(u) {
         const p = getSettings().approve_policy || 'admin';
         return p === 'all' || R.isAdmin(u) || (p === 'approvers' && !!mem(u.id).approver);
@@ -67,37 +93,40 @@
     const bc = 'BroadcastChannel' in window ? new BroadcastChannel('tc_demo2') : null;
     let listener = null;
     let db = store.get(KEY, null) || seed();
-    const rules = makeRules(() => db.members, () => db.settings);
+    const rules = makeRules(() => db.members, () => db.settings, () => db.room_members || [], () => db.folder_members || []);
 
     function seed() {
       const t = Date.now() - 3 * 3600e3;
       const at = (min) => new Date(t + min * 60e3).toISOString();
-      const boss = 'web:หัวหน้าช่าง', oat = 'tg:1';
+      const boss = 'peerapong@proinventive.co.th', oat = 'athit@proinventive.co.th';
       const msg = (id, ch, author, name, kind, body, data, min, extra = {}) => ({ id, channel_id: ch, author_id: author, author_name: name, kind, body, data, reply_to: null, pinned: false, source: 'app', created_at: at(min), edited_at: null, deleted_at: null, ...extra });
       const d = {
         seq: 100,
         settings: { approve_policy: 'admin' },
-        members: [
-          { user_id: boss, name: 'หัวหน้าช่าง', role: 'admin', approver: true },
-          { user_id: oat, name: 'น้องโอ๊ต', role: 'member', approver: false },
-        ],
+        members: DEMO_ACCOUNTS.map((a) => ({ user_id: a.email, email: a.email, name: a.name, role: a.role, approver: a.role === 'admin' })),
         channels: [
-          { id: 'general', name: 'ทั่วไป', icon: '💬', notify: true, created_by: boss, created_by_name: 'หัวหน้าช่าง', drive_folder_id: null, sort: 1, created_at: at(0), deleted_at: null },
-          { id: 'r1', name: 'ไซต์ A – หลังคาโกดัง', icon: '🏗️', notify: true, created_by: boss, created_by_name: 'หัวหน้าช่าง', drive_folder_id: 'demo-folder-1', sort: 2, created_at: at(1), deleted_at: null },
-          { id: 'r2', name: 'ไซต์ B – โรงเรียน', icon: '🏫', notify: true, created_by: oat, created_by_name: 'น้องโอ๊ต', drive_folder_id: null, sort: 3, created_at: at(2), deleted_at: null },
+          { id: 'general', name: 'ทั่วไป', icon: '💬', notify: true, visibility: 'all', created_by: boss, created_by_name: 'Peerapong', drive_folder_id: null, sort: 1, created_at: at(0), deleted_at: null },
+          { id: 'r1', name: 'ไซต์ A – หลังคาโกดัง (เฉพาะทีมไซต์)', icon: '🏗️', notify: true, visibility: 'selected', created_by: boss, created_by_name: 'Peerapong', drive_folder_id: 'demo-folder-1', sort: 2, created_at: at(1), deleted_at: null },
+          { id: 'r2', name: 'ไซต์ B – โรงเรียน', icon: '🏫', notify: true, visibility: 'all', created_by: oat, created_by_name: 'Athit', drive_folder_id: null, sort: 3, created_at: at(2), deleted_at: null },
+        ],
+        room_members: [
+          { channel_id: 'r1', user_id: boss }, { channel_id: 'r1', user_id: oat },
         ],
         folders: [
-          { id: 'f1', channel_id: 'r1', name: 'ติดตั้งโซลาร์ หลังคาโกดัง - หัวหน้าช่าง', drive_id: 'demo-folder-1', web_link: null, created_by: boss, created_by_name: 'หัวหน้าช่าง', created_at: at(1) },
+          { id: 'f1', channel_id: 'r1', name: 'ติดตั้งโซลาร์ หลังคาโกดัง - Peerapong', drive_id: 'demo-folder-1', web_link: null, visibility: 'selected', created_by: boss, created_by_name: 'Peerapong', created_at: at(1), deleted_at: null },
+        ],
+        folder_members: [
+          { folder_id: 'f1', user_id: boss }, { folder_id: 'f1', user_id: oat },
         ],
         messages: [
-          msg(1, 'general', boss, 'หัวหน้าช่าง', 'text', 'สวัสดีทีม 👋 นี่คือตัวอย่าง Team Chat\nลองสร้างห้อง แนบรูป กด ➕ ส่งการ์ด หรือชี้ที่ข้อความเพื่อตอบกลับ/แก้/ลบ/ปักหมุด', {}, 3, { pinned: true, pinned_by: 'หัวหน้าช่าง' }),
-          msg(2, 'general', oat, 'น้องโอ๊ต', 'text', 'รับทราบครับ (ข้อความนี้ส่งมาจากกลุ่ม Telegram)', {}, 4, { source: 'telegram', reply_to: 1 }),
-          msg(3, 'r1', boss, 'หัวหน้าช่าง', 'report', '', { date: today(), tech: 'น้องโอ๊ต, พี่เอก', site: 'ไซต์ A – หลังคาโกดัง', pct: 65, note: 'ติดตั้งราง + แผงแถว 1–4 เสร็จ เหลือเดินสาย DC', photos: [] }, 10),
-          msg(4, 'r1', oat, 'น้องโอ๊ต', 'approval', '', { title: 'ขอเบิกสาย PV 4 mm² 2 ม้วน', detail: 'ใช้เดินสาย string 3–4', status: 'pending' }, 12),
-          msg(5, 'r1', boss, 'หัวหน้าช่าง', 'checklist', '', { title: 'ตรวจก่อนจ่ายไฟ', items: [
-            { t: 'วัด Voc ทุก string', done: true, by: 'น้องโอ๊ต', at: at(20) }, { t: 'ขันแน่นขั้วต่อ MC4', done: false }, { t: 'ติดป้ายเตือนตู้ DC', done: false }] }, 14),
-          msg(6, 'r1', boss, 'หัวหน้าช่าง', 'workorder', '', { title: 'เดินสาย DC string 3–4', assignee: 'น้องโอ๊ต', location: 'หลังคาโกดัง ฝั่งทิศใต้', due: today(), detail: 'ใช้สาย 4 mm² · ร้อยท่อ HDPE', status: 'doing', status_by: 'น้องโอ๊ต' }, 16),
-          msg(7, 'r2', oat, 'น้องโอ๊ต', 'appointment', '', { title: 'สำรวจหลังคา', date: today(), time: '14:00', place: 'อาคาร 2 โรงเรียน', attendees: 'น้องโอ๊ต, หัวหน้าช่าง', going: ['น้องโอ๊ต'] }, 18),
+          msg(1, 'general', boss, 'Peerapong', 'text', 'สวัสดีทีม 👋 นี่คือตัวอย่าง Team Chat (โหมดตัวอย่างในเครื่อง)\nลองสร้างห้องแบบ “เฉพาะคนที่เลือก” ดูครับ — ล็อกเอาต์แล้วเข้าด้วยอีเมลอื่นจะมองไม่เห็นห้องนั้น', {}, 3, { pinned: true, pinned_by: 'Peerapong' }),
+          msg(2, 'general', oat, 'Athit', 'text', 'รับทราบครับ (ข้อความนี้ส่งมาจากกลุ่ม Telegram)', {}, 4, { source: 'telegram', reply_to: 1 }),
+          msg(3, 'r1', boss, 'Peerapong', 'report', '', { date: today(), tech: 'Athit, Chakphanu', site: 'ไซต์ A – หลังคาโกดัง', pct: 65, note: 'ติดตั้งราง + แผงแถว 1–4 เสร็จ เหลือเดินสาย DC', photos: [] }, 10),
+          msg(4, 'r1', oat, 'Athit', 'approval', '', { title: 'ขอเบิกสาย PV 4 mm² 2 ม้วน', detail: 'ใช้เดินสาย string 3–4', status: 'pending' }, 12),
+          msg(5, 'r1', boss, 'Peerapong', 'checklist', '', { title: 'ตรวจก่อนจ่ายไฟ', items: [
+            { t: 'วัด Voc ทุก string', done: true, by: 'Athit', at: at(20) }, { t: 'ขันแน่นขั้วต่อ MC4', done: false }, { t: 'ติดป้ายเตือนตู้ DC', done: false }] }, 14),
+          msg(6, 'r1', boss, 'Peerapong', 'workorder', '', { title: 'เดินสาย DC string 3–4', assignee: 'Athit', location: 'หลังคาโกดัง ฝั่งทิศใต้', due: today(), detail: 'ใช้สาย 4 mm² · ร้อยท่อ HDPE', status: 'doing', status_by: 'Athit' }, 16),
+          msg(7, 'r2', oat, 'Athit', 'appointment', '', { title: 'สำรวจหลังคา', date: today(), time: '14:00', place: 'อาคาร 2 โรงเรียน', attendees: 'Athit, Peerapong', going: ['Athit'] }, 18),
         ],
       };
       store.set(KEY, d);
@@ -113,16 +142,28 @@
     const put = (table, row, type = 'UPDATE') => { save(); emit(table, type, row); return row; };
     const msgById = (id) => { const m = db.messages.find((x) => x.id === id); need(m, 'ไม่พบข้อความ'); return m; };
     const roomById = (id) => { const c = db.channels.find((x) => x.id === id && !x.deleted_at); need(c, 'ไม่พบห้อง'); return c; };
+    const roomOf = (id) => db.channels.find((x) => x.id === id);
+    const needSeeRoom = (u, c) => need(rules.canSeeRoom(u, c), 'คุณมองไม่เห็นห้องนี้ (ห้องนี้เปิดเฉพาะคนที่ผู้สร้างเลือก)');
+    const needSeeMsgRoom = (u, m) => needSeeRoom(u, roomOf(m.channel_id));
+    const cleanIds = (ids) => [...new Set((ids || []).filter((x) => db.members.some((m) => m.user_id === x)))];
+    const setRoomMembers = (channelId, creatorId, memberIds) => {
+      db.room_members = (db.room_members || []).filter((r) => r.channel_id !== channelId);
+      for (const uid of new Set([creatorId, ...cleanIds(memberIds)])) db.room_members.push({ channel_id: channelId, user_id: uid });
+    };
+    const setFolderMembers = (folderId, creatorId, memberIds) => {
+      db.folder_members = (db.folder_members || []).filter((r) => String(r.folder_id) !== String(folderId));
+      for (const uid of new Set([creatorId, ...cleanIds(memberIds)])) db.folder_members.push({ folder_id: folderId, user_id: uid });
+    };
 
     const ops = {
-      hello(u, { role }) {
+      hello(u) {
         let m = db.members.find((x) => x.user_id === u.id);
-        if (!m) { m = { user_id: u.id, name: u.name, role: role || 'member', approver: false }; db.members.push(m); return put('tc_members', m, 'INSERT'); }
-        m.name = u.name; if (role) m.role = role;
+        if (!m) { m = { user_id: u.id, email: u.email || null, name: u.name, role: 'member', approver: false }; db.members.push(m); return put('tc_members', m, 'INSERT'); }
+        if (!m.name) m.name = u.name;
         return put('tc_members', m);
       },
       send(u, b) {
-        roomById(b.channel_id);
+        needSeeRoom(u, roomById(b.channel_id));
         need(['text', 'file', 'report', 'approval', 'checklist', 'workorder', 'appointment'].includes(b.kind), 'ชนิดข้อความไม่ถูกต้อง');
         need(b.kind !== 'text' || String(b.body || '').trim(), 'ข้อความว่าง');
         const row = { id: ++db.seq, channel_id: b.channel_id, author_id: u.id, author_name: u.name, kind: b.kind, body: b.body || '', data: b.data || {}, reply_to: b.reply_to || null, pinned: false, source: 'app', created_at: nowIso(), edited_at: null, deleted_at: null };
@@ -130,19 +171,19 @@
         return put('tc_messages', row, 'INSERT');
       },
       edit(u, { id, body }) {
-        const m = msgById(id); need(rules.canEditMsg(u, m), 'แก้ได้เฉพาะข้อความตัวอักษรของตัวเอง'); need(String(body || '').trim(), 'ข้อความว่าง');
+        const m = msgById(id); needSeeMsgRoom(u, m); need(rules.canEditMsg(u, m), 'แก้ได้เฉพาะข้อความตัวอักษรของตัวเอง'); need(String(body || '').trim(), 'ข้อความว่าง');
         m.body = body; m.edited_at = nowIso(); return put('tc_messages', m);
       },
       delete(u, { id }) {
-        const m = msgById(id); need(rules.canDeleteMsg(u, m), 'ลบได้เฉพาะข้อความของตัวเอง (ผู้ดูแลลบได้ทุกข้อความ)');
+        const m = msgById(id); needSeeMsgRoom(u, m); need(rules.canDeleteMsg(u, m), 'ลบได้เฉพาะข้อความของตัวเอง (ผู้ดูแลลบได้ทุกข้อความ)');
         Object.assign(m, { deleted_at: nowIso(), deleted_by: u.name, body: '', data: {}, pinned: false }); return put('tc_messages', m);
       },
       pin(u, { id, pinned }) {
-        const m = msgById(id); need(!m.deleted_at, 'ข้อความถูกลบแล้ว');
+        const m = msgById(id); needSeeMsgRoom(u, m); need(!m.deleted_at, 'ข้อความถูกลบแล้ว');
         m.pinned = !!pinned; m.pinned_by = pinned ? u.name : null; return put('tc_messages', m);
       },
       card(u, { id, action, value }) {
-        const m = msgById(id); need(!m.deleted_at, 'ข้อความถูกลบแล้ว');
+        const m = msgById(id); needSeeMsgRoom(u, m); need(!m.deleted_at, 'ข้อความถูกลบแล้ว');
         const d = (m.data = { ...m.data });
         if (action === 'approve') {
           need(m.kind === 'approval', 'ไม่ใช่การ์ดขออนุมัติ'); need(rules.canApprove(u), 'คุณไม่มีสิทธิ์อนุมัติ (ผู้ดูแลตั้งได้ที่ ⚙️ สิทธิ์)');
@@ -162,31 +203,63 @@
         } else throw new Error('คำสั่งไม่ถูกต้อง');
         return put('tc_messages', m);
       },
-      room_create(u, { name, icon, notify }) {
+      room_create(u, { name, icon, notify, visibility, member_ids }) {
         need(String(name || '').trim(), 'ใส่ชื่อห้อง');
-        const row = { id: 'r' + ++db.seq, name: name.trim(), icon: icon || '💬', notify: notify !== false, created_by: u.id, created_by_name: u.name, drive_folder_id: null, sort: db.channels.length + 1, created_at: nowIso(), deleted_at: null };
+        const vis = visibility === 'selected' ? 'selected' : 'all';
+        const row = { id: 'r' + ++db.seq, name: name.trim(), icon: icon || '💬', notify: notify !== false, visibility: vis, created_by: u.id, created_by_name: u.name, drive_folder_id: null, sort: db.channels.length + 1, created_at: nowIso(), deleted_at: null };
+        if (vis === 'selected') setRoomMembers(row.id, u.id, member_ids);
         db.channels.push(row); return put('tc_channels', row, 'INSERT');
       },
-      room_update(u, { id, ...p }) {
+      room_update(u, { id, name, icon, notify, visibility, member_ids }) {
         const c = roomById(id); need(rules.canEditRoom(u, c), 'แก้ไขห้องได้เฉพาะผู้สร้างห้องหรือผู้ดูแล');
-        for (const k of ['name', 'icon', 'notify']) if (k in p) c[k] = p[k];
-        need(String(c.name).trim(), 'ใส่ชื่อห้อง'); return put('tc_channels', c);
+        if (name !== undefined) { need(String(name).trim(), 'ใส่ชื่อห้อง'); c.name = String(name).trim(); }
+        if (icon !== undefined) c.icon = icon;
+        if (notify !== undefined) c.notify = !!notify;
+        if (visibility !== undefined) {
+          c.visibility = visibility === 'selected' ? 'selected' : 'all';
+          if (c.visibility === 'selected') setRoomMembers(c.id, c.created_by, member_ids);
+          else db.room_members = (db.room_members || []).filter((r) => r.channel_id !== c.id);
+        }
+        save(); emit('tc_room_members', 'UPDATE', { channel_id: c.id }); return put('tc_channels', c);
       },
       room_delete(u, { id }) {
         const c = roomById(id); need(id !== 'general', 'ห้อง "ทั่วไป" ลบไม่ได้'); need(rules.canEditRoom(u, c), 'ลบห้องได้เฉพาะผู้สร้างห้องหรือผู้ดูแล');
         c.deleted_at = nowIso(); return put('tc_channels', c);
       },
-      folder_create(u, { channel_id, job }) {
-        const c = roomById(channel_id); need(String(job || '').trim(), 'ใส่ชื่องาน');
-        const f = { id: 'f' + ++db.seq, channel_id, name: `${job.trim()} - ${u.name}`, drive_id: 'demo-folder-' + db.seq, web_link: null, created_by: u.id, created_by_name: u.name, created_at: nowIso() };
-        db.folders.push(f); c.drive_folder_id = f.drive_id;
-        save(); emit('tc_channels', 'UPDATE', c); return put('tc_folders', f, 'INSERT');
+      folder_create(u, { channel_id, job, visibility, member_ids }) {
+        const c = roomById(channel_id); needSeeRoom(u, c); need(String(job || '').trim(), 'ใส่ชื่องาน');
+        const vis = visibility === 'selected' ? 'selected' : 'all';
+        const f = { id: 'f' + ++db.seq, channel_id, name: `${job.trim()} - ${u.name}`, drive_id: 'demo-folder-' + db.seq, web_link: null, visibility: vis, created_by: u.id, created_by_name: u.name, created_at: nowIso(), deleted_at: null };
+        if (vis === 'selected') setFolderMembers(f.id, u.id, member_ids);
+        db.folders.push(f);
+        if (rules.canEditRoom(u, c)) { c.drive_folder_id = f.drive_id; save(); emit('tc_channels', 'UPDATE', c); }
+        return put('tc_folders', f, 'INSERT');
+      },
+      folder_update(u, { id, job, visibility, member_ids }) {
+        const f = db.folders.find((x) => String(x.id) === String(id) && !x.deleted_at); need(f, 'ไม่พบโฟลเดอร์');
+        need(rules.canEditFolder(u, f), 'เปลี่ยนชื่อโฟลเดอร์ได้เฉพาะผู้สร้างโฟลเดอร์หรือผู้ดูแล');
+        if (job !== undefined) { need(String(job).trim(), 'ใส่ชื่องาน'); f.name = `${String(job).trim()} - ${f.created_by_name}`; }
+        if (visibility !== undefined) {
+          f.visibility = visibility === 'selected' ? 'selected' : 'all';
+          if (f.visibility === 'selected') setFolderMembers(f.id, f.created_by, member_ids);
+          else db.folder_members = (db.folder_members || []).filter((r) => String(r.folder_id) !== String(f.id));
+        }
+        save(); emit('tc_folder_members', 'UPDATE', { folder_id: f.id }); return put('tc_folders', f);
+      },
+      folder_delete(u, { id }) {
+        const f = db.folders.find((x) => String(x.id) === String(id) && !x.deleted_at); need(f, 'ไม่พบโฟลเดอร์');
+        need(rules.canEditFolder(u, f), 'ลบโฟลเดอร์ได้เฉพาะผู้สร้างโฟลเดอร์หรือผู้ดูแล');
+        f.deleted_at = nowIso();
+        const c = roomOf(f.channel_id);
+        if (c && c.drive_folder_id === f.drive_id) { c.drive_folder_id = null; save(); emit('tc_channels', 'UPDATE', c); }
+        return put('tc_folders', f);
       },
       use_folder(u, { channel_id, drive_id }) {
-        const c = roomById(channel_id); need(db.folders.some((f) => f.drive_id === drive_id && f.channel_id === channel_id), 'ไม่พบโฟลเดอร์');
+        const c = roomById(channel_id); need(rules.canEditRoom(u, c), 'เลือกโฟลเดอร์เก็บไฟล์ห้องได้เฉพาะผู้สร้างห้องหรือผู้ดูแล');
+        need(db.folders.some((f) => f.drive_id === drive_id && f.channel_id === channel_id && !f.deleted_at), 'ไม่พบโฟลเดอร์');
         c.drive_folder_id = drive_id; return put('tc_channels', c);
       },
-      member_role(u, { user_id, role, approver }) {
+      member_role(u, { user_id, role, approver, name }) {
         need(rules.isAdmin(u), 'เฉพาะผู้ดูแลเท่านั้น');
         const m = db.members.find((x) => x.user_id === user_id); need(m, 'ไม่พบสมาชิก');
         if (role) {
@@ -195,7 +268,37 @@
           m.role = role;
         }
         if (approver !== undefined) m.approver = !!approver;
+        if (name !== undefined) { need(String(name).trim(), 'ใส่ชื่อผู้ใช้'); m.name = String(name).trim().slice(0, 60); }
         return put('tc_members', m);
+      },
+      member_invite(u, { email, name, role }) {
+        need(rules.isAdmin(u), 'เฉพาะผู้ดูแลเท่านั้น');
+        const em = String(email || '').trim().toLowerCase();
+        need(/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(em), 'อีเมลไม่ถูกต้อง');
+        need(!db.members.some((x) => (x.email || x.user_id) === em), 'อีเมลนี้มีในรายชื่อผู้ใช้แล้ว');
+        need(!role || ['admin', 'member'].includes(role), 'บทบาทไม่ถูกต้อง');
+        const m = { user_id: em, email: em, name: String(name || '').trim() || em.split('@')[0], role: role || 'member', approver: false };
+        db.members.push(m); put('tc_members', m, 'INSERT');
+        return { member: m, invited: true, demo: true };
+      },
+      member_remove(u, { user_id }) {
+        need(rules.isAdmin(u), 'เฉพาะผู้ดูแลเท่านั้น');
+        need(user_id !== u.id, 'ลบตัวเองออกจากทีมไม่ได้ (ให้ผู้ดูแลอีกคนลบ)');
+        const i = db.members.findIndex((x) => x.user_id === user_id); need(i >= 0, 'ไม่พบสมาชิก');
+        need(db.members[i].role !== 'admin' || db.members.filter((x) => x.role === 'admin').length > 1, 'ต้องเหลือผู้ดูแลอย่างน้อย 1 คน');
+        const [m] = db.members.splice(i, 1);
+        db.room_members = (db.room_members || []).filter((r) => r.user_id !== user_id);
+        db.folder_members = (db.folder_members || []).filter((r) => r.user_id !== user_id);
+        save(); emit('tc_members', 'DELETE', m); return m;
+      },
+      file_tokens(u, { ids }) {
+        const out = {};
+        for (const id of (ids || []).slice(0, 200)) {
+          const msg = db.messages.find((x) => !x.deleted_at && JSON.stringify(x.data || {}).includes(`"${id}"`));
+          if (msg) needSeeMsgRoom(u, msg);
+          out[id] = 'demo-token';
+        }
+        return out;
       },
       drive_share(u, { drive_id } = {}) {
         const f = drive_id && db.folders.find((x) => x.drive_id === drive_id);
@@ -209,13 +312,31 @@
       },
     };
 
-    return {
+    const demoApi = {
       mode: 'demo',
-      async load() { return { channels: db.channels.filter((c) => !c.deleted_at), folders: db.folders, members: db.members, settings: db.settings }; },
-      async list(ch) { return db.messages.filter((m) => m.channel_id === ch); },
+      hasMore: false,
+      async load() {
+        const channels = db.channels.filter((c) => !c.deleted_at && rules.canSeeRoom(me, c));
+        const roomOfFn = (id) => db.channels.find((x) => x.id === id);
+        return {
+          channels,
+          folders: db.folders.filter((f) => !f.deleted_at && rules.canSeeFolder(me, f, roomOfFn)),
+          members: db.members, settings: db.settings,
+          room_members: (db.room_members || []).filter((r) => channels.some((c) => c.id === r.channel_id)),
+          folder_members: (db.folder_members || []).slice(),
+        };
+      },
+      async list(ch, before = null, limit = 100) {
+        const c = db.channels.find((x) => x.id === ch && !x.deleted_at);
+        if (!c || !rules.canSeeRoom(me, c)) { demoApi.hasMore = false; return []; }
+        const all = db.messages.filter((m) => m.channel_id === ch && (!before || m.id < before)).sort((a, b) => a.id - b.id);
+        const rows = all.slice(-Math.min(300, Math.max(1, limit || 100)));
+        demoApi.hasMore = all.length > rows.length;
+        return rows;
+      },
       async search(q, ch) {
         const s = q.toLowerCase();
-        return db.messages.filter((m) => !m.deleted_at && (!ch || m.channel_id === ch) && db.channels.some((c) => c.id === m.channel_id && !c.deleted_at) && textOf(m).includes(s)).slice(-100);
+        return db.messages.filter((m) => !m.deleted_at && (!ch || m.channel_id === ch) && db.channels.some((c) => c.id === m.channel_id && rules.canSeeRoom(me, c)) && textOf(m).includes(s)).slice(-100);
       },
       subscribe(fn) { listener = fn; },
       async op(name, payload) { if (!ops[name]) throw new Error('ไม่รู้จักคำสั่ง ' + name); return ops[name](me, payload || {}); },
@@ -228,42 +349,66 @@
       fileUrl: (f) => f.local_url,
       reset() { localStorage.removeItem(KEY); location.reload(); },
     };
+    return demoApi;
   }
 
-  // ───────────── Backend: Supabase + Edge Function ─────────────
+  // ───────────── Backend: Supabase Auth + Edge Function ─────────────
+  // อ่านทุกอย่างผ่าน Edge Function (/read/* ตรวจสิทธิ์ที่เซิร์ฟเวอร์ก่อนกรองห้อง/โฟลเดอร์)
+  // เขียนผ่าน /op/* · เปิดไฟล์ต้องมี token ลายเซ็นสั้น ๆ ที่ขอจาก /op/file_tokens ก่อน
+  // ทาง Telegram (TG) ใช้ x-tg-init-data เหมือนเดิมทุกอย่าง ไม่แตะต้องส่วนนั้น
   function SupaBackend() {
     const sb = supabase.createClient(CFG.supabaseUrl, CFG.anonKey);
     const fn = CFG.functionUrl || CFG.supabaseUrl.replace(/\/$/, '') + '/functions/v1/teamchat';
-    const auth = () => (TG ? { 'x-tg-init-data': TG.initData } : { 'x-team-name': encodeURIComponent(me.name), 'x-team-pin': me.pin || '' });
-    const chk = (r) => { if (r.error) throw new Error(r.error.message); return r.data; };
-    return {
+    let accessToken = null;
+    const tokenMap = new Map(); // drive_id -> { t, exp }
+    sb.auth.onAuthStateChange((_e, session) => { accessToken = session?.access_token || null; });
+    const auth = () => (TG ? { 'x-tg-init-data': TG.initData } : accessToken ? { authorization: 'Bearer ' + accessToken } : {});
+    const asUser = (u) => (u ? { id: String(u.email || '').toLowerCase(), email: String(u.email || '').toLowerCase(), name: u.user_metadata?.name || String(u.email || '').split('@')[0] } : null);
+    const post = async (path, payload) => {
+      let r;
+      try { r = await fetch(fn + path, { method: 'POST', headers: { 'content-type': 'application/json', ...auth() }, body: JSON.stringify(payload || {}) }); }
+      catch { throw new Error('ติดต่อเซิร์ฟเวอร์ Team Chat ไม่ได้ (Edge Function ยังไม่ได้อัป หรือเน็ตหลุด)'); }
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(j.error || 'เซิร์ฟเวอร์ตอบ ' + r.status);
+      return j;
+    };
+    const apiS = {
       mode: 'supabase',
-      async load() {
-        const [c, f, m, s] = await Promise.all([
-          sb.from('tc_channels').select('*').is('deleted_at', null).order('sort'),
-          sb.from('tc_folders').select('*').order('created_at'),
-          sb.from('tc_members').select('*'),
-          sb.from('tc_settings').select('*'),
-        ]);
-        return { channels: chk(c), folders: chk(f), members: chk(m), settings: Object.fromEntries(chk(s).map((r) => [r.key, r.value])) };
+      hasMore: false,
+      async sessionUser() {
+        const { data } = await sb.auth.getSession();
+        accessToken = data.session?.access_token || null;
+        return asUser(data.session?.user);
       },
-      async list(ch) { return chk(await sb.from('tc_messages').select('*').eq('channel_id', ch).order('id', { ascending: false }).limit(300)).reverse(); },
+      async signIn(email, password) {
+        const { data, error } = await sb.auth.signInWithPassword({ email, password });
+        if (error) throw new Error(/invalid login credentials/i.test(error.message) ? 'อีเมลหรือรหัสผ่านไม่ถูกต้อง' : error.message);
+        accessToken = data.session?.access_token || null;
+        return asUser(data.user);
+      },
+      async signOut() { try { await sb.auth.signOut(); } catch {} accessToken = null; },
+      async load() { return post('/read/load', {}); },
+      async list(ch, before = null, limit = 100) {
+        const r = await post('/read/list', { channel_id: ch, before, limit });
+        apiS.hasMore = !!r.has_more;
+        return r.rows || [];
+      },
       async search(q, ch) {
-        const s = q.replace(/[%,()*\\]/g, ' ').trim(); if (!s) return [];
-        let x = sb.from('tc_messages').select('*').is('deleted_at', null).ilike('search_text', `%${s}%`).order('id', { ascending: false }).limit(100);
-        if (ch) x = x.eq('channel_id', ch);
-        return chk(await x).reverse();
+        if (!String(q || '').trim()) return [];
+        const r = await post('/read/search', { q, channel_id: ch || null });
+        return r.rows || [];
       },
       subscribe(fn2) {
+        if (TG) return; // Telegram ใช้การดึงเป็นรอบอัตโนมัติแทน (ดู startPolling ใน start())
         sb.channel('tc').on('postgres_changes', { event: '*', schema: 'public' }, (p) => { if (p.table.startsWith('tc_')) fn2(p.table, p.eventType, p.new); }).subscribe();
       },
-      async op(name, payload) {
-        let r;
-        try { r = await fetch(fn + '/op/' + name, { method: 'POST', headers: { 'content-type': 'application/json', ...auth() }, body: JSON.stringify(payload || {}) }); }
-        catch { throw new Error('ติดต่อเซิร์ฟเวอร์ Team Chat ไม่ได้ (Edge Function ยังไม่ได้อัป หรือเน็ตหลุด)'); }
-        const j = await r.json().catch(() => ({}));
-        if (!r.ok) throw new Error(j.error || 'เซิร์ฟเวอร์ตอบ ' + r.status);
-        return j;
+      async op(name, payload) { return post('/op/' + name, payload || {}); },
+      async primeTokens(ids) {
+        const now = Math.floor(Date.now() / 1000);
+        const missing = [...new Set(ids || [])].filter((id) => id && !(tokenMap.get(id) && tokenMap.get(id).exp > now + 120));
+        if (!missing.length) return;
+        const map = await post('/op/file_tokens', { ids: missing.slice(0, 200) });
+        for (const [id, v] of Object.entries(map || {})) if (v?.t) tokenMap.set(id, { t: v.t, exp: v.exp || now + 3600 });
       },
       upload(file, onPct, channelId) { // ส่งไฟล์ให้ Edge Function → อัปขึ้นโฟลเดอร์ Drive ของห้อง
         return new Promise((res, rej) => {
@@ -276,20 +421,50 @@
           x.send(fd);
         });
       },
-      fileUrl: (f) => fn + '/file?id=' + encodeURIComponent(f.drive_id),
+      fileUrl: (f) => {
+        if (!f?.drive_id) return f?.local_url || '';
+        const ent = tokenMap.get(f.drive_id);
+        return ent ? `${fn}/file?id=${encodeURIComponent(f.drive_id)}&t=${encodeURIComponent(ent.t)}` : '';
+      },
     };
+    return apiS;
   }
 
   const api = CFG.supabaseUrl && CFG.anonKey ? SupaBackend() : DemoBackend();
+  if (api.mode === 'demo') api.primeTokens = async () => {};
 
   // ───────────── สถานะหน้าจอ ─────────────
   const S = {
     channels: [], folders: [], members: [], settings: {},
+    roomMembers: [], folderMembers: [], hasMore: false, openSeq: 0,
     current: store.get('tc_channel', 'general'), view: 'room', rows: [],
     reply: null, editing: null, highlight: null, unread: {}, mute: store.get('tc_mute', {}),
   };
-  const rules = makeRules(() => S.members, () => S.settings);
+  const rules = makeRules(() => S.members, () => S.settings, () => S.roomMembers, () => S.folderMembers);
   const room = () => S.channels.find((c) => c.id === S.current);
+  const roomOf = (id) => S.channels.find((c) => c.id === id);
+  const visibleChannels = () => S.channels.filter((c) => rules.canSeeRoom(me, c));
+  const emailMembers = () => S.members.filter((m) => m.email || String(m.user_id).includes('@'))
+    .slice().sort((a, b) => (b.role === 'admin') - (a.role === 'admin') || String(a.email || a.user_id).localeCompare(String(b.email || b.user_id)));
+  const collectDriveIds = (row) => {
+    const out = [];
+    const walk = (v) => { if (!v || typeof v !== 'object') return; if (typeof v.drive_id === 'string') out.push(v.drive_id); Object.values(v).forEach(walk); };
+    walk(row?.data); return out;
+  };
+  async function primeTokensFor(rows) {
+    if (!api.primeTokens) return;
+    const ids = (rows || []).flatMap((r) => collectDriveIds(r));
+    if (ids.length) { try { await api.primeTokens(ids); } catch (e) { toast('ขอสิทธิ์เปิดไฟล์ไม่สำเร็จ: ' + e.message, 5000); } }
+  }
+  const jobPart = (f) => { const suf = ' - ' + f.created_by_name; return f.name.endsWith(suf) ? f.name.slice(0, -suf.length) : f.name; };
+  function memberPickHtml(selectedIds = [], note = '') {
+    const sel = new Set(selectedIds);
+    const list = emailMembers();
+    if (!list.length) return '<p class="hint">ยังไม่มีผู้ใช้แบบอีเมลในรายชื่อ (ผู้ดูแลเพิ่มได้ที่ ⚙️)</p>';
+    return list.map((m) => `<label class="chk"><input type="checkbox" class="member-pick-check" value="${esc(m.user_id)}" ${sel.has(m.user_id) ? 'checked' : ''}><span><span>${esc(m.name)}</span><small>${esc(m.email || m.user_id)}${m.role === 'admin' ? ' · ผู้ดูแล' : ''}</small></span></label>`).join('')
+      + (note ? `<p class="hint">${esc(note)}</p>` : '');
+  }
+  const pickedMembers = (containerId) => [...document.querySelectorAll(`#${containerId} .member-pick-check:checked`)].map((x) => x.value);
 
   const fmtTime = (iso) => new Date(iso).toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' });
   const fmtDay = (iso) => new Date(iso).toLocaleDateString('th-TH', { day: 'numeric', month: 'short', year: 'numeric' });
@@ -337,7 +512,7 @@
 
   // ───────────── วาดแถบซ้าย/หัว ─────────────
   function renderChannels() {
-    $('channels').innerHTML = S.channels.map((c) => `<button class="ch ${S.view === 'room' && c.id === S.current ? 'active' : ''}" data-ch="${esc(c.id)}"><span>${esc(c.icon)}</span><span>${esc(c.name)}</span>${S.mute[c.id] ? '<span class="lock">🔕</span>' : ''}${S.unread[c.id] ? `<span class="unread">${S.unread[c.id]}</span>` : ''}</button>`).join('');
+    $('channels').innerHTML = visibleChannels().map((c) => `<button class="ch ${S.view === 'room' && c.id === S.current ? 'active' : ''}" data-ch="${esc(c.id)}"><span>${esc(c.icon)}</span><span>${esc(c.name)}</span>${(c.visibility || 'all') === 'selected' ? '<span class="lock" title="ห้องเฉพาะคนที่เลือก">🔒</span>' : ''}${S.mute[c.id] ? '<span class="lock">🔕</span>' : ''}${S.unread[c.id] ? `<span class="unread">${S.unread[c.id]}</span>` : ''}</button>`).join('');
     document.querySelectorAll('[data-view]').forEach((b) => b.classList.toggle('active', S.view === b.dataset.view));
     renderHeader();
   }
@@ -359,7 +534,7 @@
   }
   function renderMe() {
     const role = rules.isAdmin(me) ? 'ผู้ดูแล' : 'สมาชิก';
-    $('meBox').innerHTML = me ? `ใช้งานในชื่อ <b>${esc(me.name)}</b> · ${role}${TG ? ' · Telegram' : ' <button id="btnLogout">เปลี่ยนชื่อ</button>'}` : '';
+    $('meBox').innerHTML = me ? `ใช้งานในชื่อ <b>${esc(me.name)}</b> · ${role}${me.email ? `<br><small>${esc(me.email)}</small>` : ''}${TG ? ' · Telegram' : ` <button id="btnLogout">${api.mode === 'supabase' ? 'ออกจากระบบ' : 'เปลี่ยนชื่อ'}</button>`}` : '';
   }
 
   // ───────────── วาดข้อความ/การ์ด ─────────────
@@ -450,13 +625,47 @@
     const box = $('msgs');
     const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 80;
     const top = box.scrollTop;
-    if (!S.rows.length) { box.innerHTML = '<div class="empty">ยังไม่มีข้อความในห้องนี้</div>'; renderHeader(); return; }
+    if (!S.rows.length) { box.innerHTML = (S.hasMore ? '<div class="older-wrap"><button class="mini" id="btnOlder">⬆ โหลดข้อความเก่ากว่า</button></div>' : '') + '<div class="empty">ยังไม่มีข้อความในห้องนี้</div>'; renderHeader(); return; }
     const byId = new Map(S.rows.map((m) => [m.id, m]));
-    let html = '', lastDay = '';
+    let html = S.hasMore ? '<div class="older-wrap"><button class="mini" id="btnOlder">⬆ โหลดข้อความเก่ากว่า</button></div>' : '', lastDay = '';
     for (const m of S.rows) { const d = fmtDay(m.created_at); if (d !== lastDay) { html += `<div class="day"><span>${d}</span></div>`; lastDay = d; } html += msgHtml(m, byId); }
     box.innerHTML = html;
     box.scrollTop = stick || atBottom ? box.scrollHeight : top;
     renderHeader();
+  }
+  // เพิ่ม/แก้ทีละข้อความ (ไม่วาดทั้งแชทใหม่ — รูป/วิดีโอที่เปิดอยู่ไม่กระพริบหรือไม่หยุดเล่น)
+  function appendMsgNode(row) {
+    const box = $('msgs');
+    if (!S.rows.length || !box.querySelector('.m')) { renderMsgs(true); return; }
+    const byId = new Map(S.rows.map((m) => [m.id, m]));
+    const last = S.rows[S.rows.length - 1];
+    const dayHtml = last && fmtDay(last.created_at) !== fmtDay(row.created_at) ? `<div class="day"><span>${fmtDay(row.created_at)}</span></div>` : '';
+    const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 80;
+    box.insertAdjacentHTML('beforeend', dayHtml + msgHtml(row, byId));
+    if (atBottom || row.author_id === me?.id) box.scrollTop = box.scrollHeight;
+    renderHeader();
+  }
+  function updateMsgNode(row) {
+    const el = document.getElementById('m' + row.id);
+    if (!el) { appendMsgNode(row); return; }
+    const byId = new Map(S.rows.map((m) => [m.id, m]));
+    el.outerHTML = msgHtml(row, byId);
+    renderHeader();
+  }
+  async function loadOlder() {
+    if (!S.rows.length) return;
+    const box = $('msgs');
+    const beforeId = S.rows[0].id, oldH = box.scrollHeight, oldTop = box.scrollTop;
+    let older = [];
+    try { older = await api.list(S.current, beforeId, 100); } catch (e) { toast('โหลดข้อความเก่าไม่ได้: ' + e.message); return; }
+    S.hasMore = !!api.hasMore;
+    if (!older.length) { S.hasMore = false; renderMsgs(false); return; }
+    await primeTokensFor(older);
+    const seen = new Set(S.rows.map((m) => m.id));
+    S.rows = [...older.filter((m) => !seen.has(m.id)), ...S.rows];
+    renderMsgs(false);
+    box.scrollTop = oldTop + (box.scrollHeight - oldH);
+    toast(`โหลดเพิ่ม ${older.length} ข้อความ`, 1800);
   }
 
   // ───────────── แผง: โฟลเดอร์ · ตั้งค่า · ค้นหา · ปักหมุด ─────────────
@@ -476,25 +685,41 @@
   }
 
   function renderFolders() {
-    const byRoom = S.channels.map((c) => ({ c, fs: S.folders.filter((f) => f.channel_id === c.id) })).filter((x) => x.fs.length);
+    const byRoom = visibleChannels().map((c) => ({ c, fs: S.folders.filter((f) => f.channel_id === c.id && !f.deleted_at && rules.canSeeFolder(me, f, roomOf)) })).filter((x) => x.fs.length);
     const root = CFG.driveRootUrl ? `<a href="${esc(CFG.driveRootUrl)}" target="_blank" rel="noopener">เปิดโฟลเดอร์หลักใน Drive ↗</a>` : '';
     const rootShare = rules.isAdmin(me) ? `<div class="list-row"><span style="font-size:22px">🗂️</span><div class="grow"><b>Team Chat (โฟลเดอร์หลัก)</b><small>แชร์ครั้งเดียว ทุกโฟลเดอร์ข้างในได้สิทธิ์ตาม</small></div>${shareBtn('root')}</div>` : '';
+    const folderBtns = (f) => `${f.web_link ? `<a href="${esc(f.web_link)}" target="_blank" rel="noopener">เปิด ↗</a>` : '<small>(ตัวอย่าง)</small>'}${canShare(f) ? shareBtn(f.drive_id) : ''}${rules.canEditFolder(me, f) ? `<button type="button" class="mini" data-folder-edit="${esc(f.drive_id)}" data-gch="${esc(f.channel_id)}" title="เปลี่ยนชื่อ/ผู้เห็นโฟลเดอร์ (เฉพาะผู้สร้างโฟลเดอร์หรือผู้ดูแล)">✏️ แก้ไข</button><button type="button" class="mini danger-mini" data-folder-del="${esc(f.drive_id)}" title="ลบโฟลเดอร์นี้ (ย้ายโฟลเดอร์ใน Drive ไปถังขยะ)">🗑 ลบ</button>` : ''}`;
+    const visNote = (f) => (f.visibility || 'all') === 'selected' ? ' · 🔒 เฉพาะที่เลือก' : '';
     showPanel(`<div class="box"><p class="hint" style="margin:0">โฟลเดอร์ย่อยใน Google Drive บริษัท ที่สร้างผ่าน Team Chat · ตั้งชื่อแบบ <b>[ชื่องาน] - [ผู้สร้าง]</b> · ${api.mode === 'demo' ? 'โหมดตัวอย่าง: ยังไม่ได้สร้างใน Drive จริง' : root}</p>${rootShare}</div>
-      ${byRoom.length ? byRoom.map(({ c, fs }) => `<div class="box"><h3>${esc(c.icon)} ${esc(c.name)}</h3>${fs.map((f) => `<div class="list-row"><span style="font-size:22px">📁</span><div class="grow"><b>${esc(f.name)}</b><small>สร้าง ${fmtDay(f.created_at)}${c.drive_folder_id === f.drive_id ? ' · ● ใช้เก็บไฟล์ของห้องนี้' : ''}</small></div>${f.web_link ? `<a href="${esc(f.web_link)}" target="_blank" rel="noopener">เปิด ↗</a>` : '<small>(ตัวอย่าง)</small>'}${canShare(f) ? shareBtn(f.drive_id) : ''}<button class="mini" data-ch="${esc(c.id)}">ไปที่ห้อง</button></div>`).join('')}</div>`).join('')
-        : '<div class="empty">ยังไม่มีโฟลเดอร์ — เข้าห้องแล้วกด 📁 ด้านบนเพื่อสร้าง</div>'}`);
+      ${byRoom.length ? byRoom.map(({ c, fs }) => `<div class="box"><h3>${esc(c.icon)} ${esc(c.name)}${(c.visibility || 'all') === 'selected' ? ' 🔒' : ''}</h3>${fs.map((f) => `<div class="list-row"><span style="font-size:22px">📁</span><div class="grow"><b>${esc(f.name)}</b><small>สร้าง ${fmtDay(f.created_at)} โดย ${esc(f.created_by_name || '')}${c.drive_folder_id === f.drive_id ? ' · ● ใช้เก็บไฟล์ของห้องนี้' : ''}${visNote(f)}</small></div><span class="folder-actions">${folderBtns(f)}<button class="mini" data-ch="${esc(c.id)}">ไปที่ห้อง</button></span></div>`).join('')}</div>`).join('')
+        : '<div class="empty">ยังไม่มีโฟลเดอร์ที่เราเห็น — เข้าห้องแล้วกด 📁 ด้านบนเพื่อสร้าง</div>'}`);
   }
 
   function renderSettings() {
     const admin = rules.isAdmin(me), pol = S.settings.approve_policy || 'admin';
     const dis = admin ? '' : 'disabled';
-    showPanel(`<div class="box"><h3>สิทธิ์ของคุณ</h3>${esc(me.name)} · <b>${admin ? 'ผู้ดูแล (admin)' : 'สมาชิก'}</b>
-        <p class="hint">ผู้ดูแล: แก้/ลบได้ทุกห้อง · ลบข้อความใดก็ได้ · ตั้งสิทธิ์ · ผู้สร้างห้อง: แก้/ลบห้องของตัวเอง</p></div>
+    const emails = emailMembers();
+    const tgUsers = S.members.filter((m) => !m.email && !String(m.user_id).includes('@'));
+    const roleSel = (m) => `<select data-role="${esc(m.user_id)}" style="width:auto" ${dis} title="บทบาท" aria-label="บทบาทของ ${esc(m.name)}"><option value="member" ${m.role !== 'admin' ? 'selected' : ''}>สมาชิก</option><option value="admin" ${m.role === 'admin' ? 'selected' : ''}>ผู้ดูแล</option></select>`;
+    const apprChk = (m) => `<label class="chk"><input type="checkbox" data-approver="${esc(m.user_id)}" ${m.approver ? 'checked' : ''} ${dis}> อนุมัติได้</label>`;
+    const emailRow = (m) => `<div class="list-row"><div class="grow"><b>${esc(m.name)}</b>${m.user_id === me.id ? ' <small>(เรา)</small>' : ''}<small>${esc(m.email || m.user_id)} · ${m.role === 'admin' ? 'ผู้ดูแล' : 'สมาชิก'}${m.approver ? ' · อนุมัติได้' : ''}</small></div>
+      ${admin ? `<input class="set-name" data-name-for="${esc(m.user_id)}" value="${esc(m.name)}" maxlength="60" aria-label="ชื่อที่แสดง"><button type="button" class="mini" data-save-name="${esc(m.user_id)}">บันทึกชื่อ</button>${apprChk(m)}${roleSel(m)}${m.user_id !== me.id ? `<button type="button" class="mini danger-mini" data-remove-member="${esc(m.user_id)}">ถอดออก</button>` : ''}` : `<small>${m.approver ? '✔ อนุมัติได้' : ''}</small>`}</div>`;
+    const tgRow = (m) => `<div class="list-row"><div class="grow"><b>${esc(m.name)}</b>${m.user_id === me.id ? ' <small>(เรา)</small>' : ''}<small>Telegram · ${m.role === 'admin' ? 'ผู้ดูแล' : 'สมาชิก'}</small></div>${apprChk(m)}${roleSel(m)}</div>`;
+    showPanel(`<div class="box"><h3>สิทธิ์ของคุณ</h3>${esc(me.name)} · <b>${admin ? 'ผู้ดูแล (admin)' : 'สมาชิก'}</b>${me.email ? ` · ${esc(me.email)}` : ''}
+        <p class="hint">ผู้ดูแล: เห็นทุกห้องและทุกโฟลเดอร์ · แก้/ลบห้องและโฟลเดอร์ใดก็ได้ · ลบข้อความใดก็ได้ · ตั้งสิทธิ์และรายชื่อผู้ใช้ · ผู้สร้างห้อง/โฟลเดอร์: ตั้งชื่อ เปลี่ยนชื่อ ลบ และเลือกผู้เห็นของตัวเองได้</p></div>
       <div class="box"><h3>ใครอนุมัติการ์ด "ขออนุมัติ" ได้</h3>
-        <select id="selPolicy" ${dis}><option value="admin" ${pol === 'admin' ? 'selected' : ''}>ผู้ดูแลเท่านั้น</option><option value="approvers" ${pol === 'approvers' ? 'selected' : ''}>ผู้ดูแล + ผู้ที่ติ๊ก "อนุมัติได้"</option><option value="all" ${pol === 'all' ? 'selected' : ''}>ทุกคน</option></select>
+        <select id="selPolicy" ${dis} aria-label="ใครอนุมัติการ์ดขออนุมัติได้"><option value="admin" ${pol === 'admin' ? 'selected' : ''}>ผู้ดูแลเท่านั้น</option><option value="approvers" ${pol === 'approvers' ? 'selected' : ''}>ผู้ดูแล + ผู้ที่ติ๊ก "อนุมัติได้"</option><option value="all" ${pol === 'all' ? 'selected' : ''}>ทุกคน</option></select>
         ${admin ? '' : '<p class="hint">เฉพาะผู้ดูแลเปลี่ยนได้</p>'}</div>
-      <div class="box"><h3>สมาชิก (${S.members.length})</h3>${S.members.map((m) => `<div class="list-row"><div class="grow"><b>${esc(m.name)}</b><small>${esc(m.user_id.startsWith('tg:') ? 'Telegram' : 'เบราว์เซอร์')}</small></div>
-          <label class="chk"><input type="checkbox" data-approver="${esc(m.user_id)}" ${m.approver ? 'checked' : ''} ${dis}> อนุมัติได้</label>
-          <select data-role="${esc(m.user_id)}" style="width:auto" ${dis}><option value="member" ${m.role !== 'admin' ? 'selected' : ''}>สมาชิก</option><option value="admin" ${m.role === 'admin' ? 'selected' : ''}>ผู้ดูแล</option></select></div>`).join('')}</div>
+      <div class="box"><h3>ผู้ใช้ที่เข้าแอปได้ — ทางอีเมล (${emails.length} คน)</h3>
+        <p class="hint">เฉพาะอีเมลในรายชื่อนี้เท่านั้นที่ล็อกอินทางเบราว์เซอร์ได้ (รหัสผ่านตั้งจากอีเมลเชิญ) · ถอดออกแล้วคนนั้นจะเข้าไม่ได้อีก</p>
+        ${emails.map(emailRow).join('') || '<p class="hint">ยังไม่มีผู้ใช้ทางอีเมล</p>'}
+        ${admin ? `<form id="fInvite" class="row" style="flex-wrap:wrap;align-items:center;gap:8px;justify-content:flex-start;margin-top:10px">
+          <input name="invEmail" type="email" required maxlength="80" placeholder="อีเมลผู้ใช้ใหม่" style="flex:1 1 200px">
+          <input name="invName" maxlength="60" placeholder="ชื่อที่แสดง (ไม่ใส่ = ใช้หน้าอีเมล)" style="flex:1 1 160px">
+          <select name="invRole" style="width:auto" aria-label="บทบาทของผู้ใช้ที่เชิญ"><option value="member">สมาชิก</option><option value="admin">ผู้ดูแล</option></select>
+          <button class="primary" type="submit">เชิญ / สร้างบัญชี</button></form>
+          <p class="hint">${api.mode === 'demo' ? 'โหมดตัวอย่าง: เพิ่มลงรายชื่อในเครื่องนี้เท่านั้น ยังไม่ส่งอีเมลจริง' : 'ระบบจะส่งอีเมลตั้งรหัสผ่านให้ผู้ใช้ (ผ่าน Supabase Auth) — เข้าแอปได้เมื่อตั้งรหัสเสร็จแล้ว'}</p>` : '<p class="hint">เฉพาะผู้ดูแลเพิ่มผู้ใช้ใหม่ได้</p>'}</div>
+      ${tgUsers.length ? `<div class="box"><h3>ผู้ใช้จาก Telegram (${tgUsers.length} คน)</h3><p class="hint">สมาชิกกลุ่ม Telegram ที่เคยเปิดแอป — บทบาทตั้งได้ที่นี่ แต่การเข้ากลุ่ม Telegram ยังตัดสินที่กลุ่มเหมือนเดิม</p>${tgUsers.map(tgRow).join('')}</div>` : ''}
       <div class="box"><h3>การแจ้งเตือน</h3><p class="hint">🔔 ที่หัวห้อง = เปิด/ปิดแจ้งเตือนบนเครื่องนี้ทีละห้อง · ⋯ ตั้งค่าห้อง = แจ้งเข้ากลุ่ม Telegram หรือไม่</p>
         <button class="mini" id="btnNotifPerm">อนุญาตแจ้งเตือนเบราว์เซอร์ (${typeof Notification === 'undefined' ? 'ไม่รองรับ' : { granted: 'อนุญาตแล้ว', denied: 'ถูกปิด', default: 'ยังไม่ตั้ง' }[Notification.permission]})</button></div>
       ${admin ? `<div class="box"><h3>Google Drive</h3><p class="hint">แชร์โฟลเดอร์ Team Chat ให้ทุกคนในบริษัทเปิดไฟล์จากแชทได้ (โฟลเดอร์ย่อยของทุกห้องได้สิทธิ์ตามเอง)</p>
@@ -531,10 +756,18 @@
   }
 
   async function openChannel(id, jumpTo) {
-    if (!S.channels.some((c) => c.id === id)) id = S.channels[0]?.id;
+    const vis = visibleChannels();
+    if (!vis.some((c) => c.id === id)) id = vis[0]?.id || 'general';
+    const seq = ++S.openSeq;
     S.current = id; store.set('tc_channel', id); S.unread[id] = 0;
     clearCtx(); setView('room');
-    try { S.rows = await api.list(id); } catch (e) { S.rows = []; toast('โหลดข้อความไม่ได้: ' + e.message); }
+    try {
+      const rows = await api.list(id, null, 100);
+      if (seq !== S.openSeq) return; // ผู้ใช้สลับห้องระหว่างรอโหลด — ทิ้งผลของห้องเก่า
+      S.rows = rows; S.hasMore = !!api.hasMore;
+      await primeTokensFor(rows);
+      if (seq !== S.openSeq) return;
+    } catch (e) { if (seq === S.openSeq) { S.rows = []; S.hasMore = false; toast('โหลดข้อความไม่ได้: ' + e.message); } }
     renderMsgs(true);
     if (jumpTo) jump(jumpTo);
   }
@@ -547,29 +780,56 @@
 
   // ───────────── เปลี่ยนแปลงสด ─────────────
   function upsert(arr, row, key = 'id') { const i = arr.findIndex((x) => x[key] === row[key]); if (i >= 0) arr[i] = row; else arr.push(row); }
+  async function refreshMeta() {
+    try {
+      const d = await api.load();
+      S.channels = d.channels ?? S.channels; S.folders = d.folders ?? S.folders; S.members = d.members ?? S.members;
+      S.settings = d.settings ?? S.settings; S.roomMembers = d.room_members ?? S.roomMembers; S.folderMembers = d.folder_members ?? S.folderMembers;
+      if (!visibleChannels().some((c) => c.id === S.current)) openChannel(visibleChannels()[0]?.id || 'general');
+      renderChannels(); renderHeader();
+      if (S.view === 'folders') renderFolders(); else if (S.view === 'settings') renderSettings();
+      if (!$('folderSheet').hidden) renderFolderSheet();
+    } catch {}
+  }
   function onChange(table, type, row) {
     if (!row) return;
     if (table === 'tc_messages') {
-      if (row.channel_id !== S.current) {
-        if (type === 'INSERT' && row.author_id !== me?.id) { S.unread[row.channel_id] = (S.unread[row.channel_id] || 0) + 1; renderChannels(); notifyLocal(row); }
+      const ch = roomOf(row.channel_id);
+      if (row.channel_id !== S.current || !rules.canSeeRoom(me, ch)) {
+        if (type === 'INSERT' && ch && rules.canSeeRoom(me, ch) && row.author_id !== me?.id) { S.unread[row.channel_id] = (S.unread[row.channel_id] || 0) + 1; renderChannels(); notifyLocal(row); }
         return;
       }
-      upsert(S.rows, row);
-      if (S.view === 'room') renderMsgs(type === 'INSERT' && row.author_id === me?.id); else if (S.view === 'pins') renderPins();
+      const existed = S.rows.some((r) => r.id === row.id);
+      upsert(S.rows, row); S.rows.sort((a, b) => a.id - b.id);
+      if (S.view === 'room') {
+        if (type === 'INSERT' && !existed) primeTokensFor([row]).then(() => { if (S.rows.some((r) => r.id === row.id) && !document.getElementById('m' + row.id)) appendMsgNode(row); });
+        else updateMsgNode(row);
+      } else if (S.view === 'pins') renderPins();
       if (type === 'INSERT' && row.author_id !== me?.id) { notifyLocal(row); TG?.HapticFeedback?.notificationOccurred('success'); }
     } else if (table === 'tc_channels') {
-      if (row.deleted_at) {
+      if (row.deleted_at || !rules.canSeeRoom(me, row)) {
+        const wasCurrent = S.current === row.id;
         S.channels = S.channels.filter((c) => c.id !== row.id);
-        if (S.current === row.id) { toast('ห้องนี้ถูกลบแล้ว'); openChannel('general'); }
+        if (wasCurrent) { if (row.deleted_at) toast('ห้องนี้ถูกลบแล้ว'); openChannel(visibleChannels()[0]?.id || 'general'); }
       } else { upsert(S.channels, row); S.channels.sort((a, b) => (a.sort || 0) - (b.sort || 0)); }
       renderChannels(); if (S.view === 'folders') renderFolders();
       if (!$('folderSheet').hidden) renderFolderSheet();
     } else if (table === 'tc_folders') {
-      upsert(S.folders, row); if (S.view === 'folders') renderFolders(); if (!$('folderSheet').hidden) renderFolderSheet(); renderHeader();
+      if (row.deleted_at) S.folders = S.folders.filter((f) => String(f.id) !== String(row.id));
+      else upsert(S.folders, row);
+      if (S.view === 'folders') renderFolders(); if (!$('folderSheet').hidden) renderFolderSheet(); renderHeader();
+    } else if (table === 'tc_room_members' || table === 'tc_folder_members') {
+      refreshMeta();
     } else if (table === 'tc_members') {
-      upsert(S.members, row, 'user_id'); renderMe(); if (S.view === 'settings') renderSettings(); else if (S.view === 'room') renderMsgs(false);
+      if (type === 'DELETE' && row.user_id) {
+        S.members = S.members.filter((m) => m.user_id !== row.user_id);
+        S.roomMembers = S.roomMembers.filter((r) => r.user_id !== row.user_id);
+        S.folderMembers = S.folderMembers.filter((r) => r.user_id !== row.user_id);
+      } else if (row.user_id) upsert(S.members, row, 'user_id');
+      renderMe(); if (S.view === 'settings') renderSettings(); renderChannels();
     } else if (table === 'tc_settings') {
-      S.settings[row.key] = row.value; if (S.view === 'settings') renderSettings(); else if (S.view === 'room') renderMsgs(false);
+      if (!row.key) return;
+      S.settings[row.key] = row.value; if (S.view === 'settings') renderSettings();
     }
   }
   function notifyLocal(row) {
@@ -584,12 +844,12 @@
 
   async function send(msg) {
     const row = await run('send', { channel_id: S.current, ...msg });
-    if (row && row.id && !S.rows.some((r) => r.id === row.id)) onChange('tc_messages', 'INSERT', row);
+    if (row && row.id && !S.rows.some((r) => r.id === row.id)) { await primeTokensFor([row]); if (!S.rows.some((r) => r.id === row.id)) onChange('tc_messages', 'INSERT', row); }
     return row;
   }
   async function uploadOne(file) {
     if (!file.type && MIME[extOf(file.name)]) file = new File([file], file.name, { type: MIME[extOf(file.name)] });
-    const c = room(), f = S.folders.find((x) => x.drive_id === c?.drive_folder_id);
+    const c = room(), f = S.folders.find((x) => x.drive_id === c?.drive_folder_id && rules.canSeeFolder(me, x, roomOf));
     $('uploadBar').hidden = false;
     $('uploadText').textContent = `กำลังอัปโหลด ${file.name} → ${f ? '📁 ' + f.name : 'Google Drive (โฟลเดอร์หลัก)'}`;
     $('uploadPct').style.width = '0';
@@ -655,6 +915,7 @@
 
   // ───────────── ห้อง / โฟลเดอร์ ─────────────
   let roomEditId = null, roomIcon = '💬';
+  const syncRoomVis = (vis) => { $('roomMemberPick').hidden = vis !== 'selected'; };
   function openRoomForm(c) {
     roomEditId = c ? c.id : null; roomIcon = c ? c.icon : '🏗️';
     const f = $('fRoom');
@@ -664,30 +925,132 @@
     f.elements.folder.checked = !c;
     $('roomFolderRow').hidden = !!c;
     $('btnRoomDelete').hidden = !c || c.id === 'general';
+    const vis = c?.visibility || 'all';
+    f.elements.vis.value = vis;
+    const picked = c ? S.roomMembers.filter((r) => r.channel_id === c.id).map((r) => r.user_id) : (emailMembers().some((m) => m.user_id === me.id) ? [me.id] : []);
+    $('roomMemberPick').innerHTML = memberPickHtml(picked, 'ผู้สร้างห้องและผู้ดูแลเห็นห้องนี้เสมอ ไม่ต้องติ๊ก');
+    syncRoomVis(vis);
     $('emojiPick').innerHTML = ICONS.map((i) => `<button type="button" data-icon="${i}" class="${i === roomIcon ? 'sel' : ''}">${i}</button>`).join('');
     sheet('roomForm', true); setTimeout(() => f.elements.name.focus(), 30);
+  }
+  function syncRoomMembersLocal(channelRow, vis, memberIds) {
+    S.roomMembers = S.roomMembers.filter((r) => r.channel_id !== channelRow.id);
+    if (vis === 'selected') for (const uid of new Set([channelRow.created_by, ...(memberIds || [])])) if (uid) S.roomMembers.push({ channel_id: channelRow.id, user_id: uid });
   }
   async function submitRoom(e) {
     e.preventDefault();
     const el = e.target.elements, name = el.name.value.trim();
-    try {
-      if (roomEditId) { await run('room_update', { id: roomEditId, name, icon: roomIcon, notify: el.notify.checked }); toast('บันทึกแล้ว'); }
-      else {
-        const c = await run('room_create', { name, icon: roomIcon, notify: el.notify.checked });
-        onChange('tc_channels', 'INSERT', c);
-        if (el.folder.checked) { const f = await run('folder_create', { channel_id: c.id, job: name }); onChange('tc_folders', 'INSERT', f); }
-        openChannel(c.id);
+    const vis = el.vis.value;
+    const memberIds = vis === 'selected' ? pickedMembers('roomMemberPick') : [];
+    if (roomEditId) {
+      try {
+        const c = await run('room_update', { id: roomEditId, name, icon: roomIcon, notify: el.notify.checked, visibility: vis, member_ids: memberIds });
+        syncRoomMembersLocal(c, vis, memberIds);
+        onChange('tc_channels', 'UPDATE', c);
+        toast('บันทึกแล้ว'); sheet('roomForm', false);
+      } catch {} // run() แสดงเหตุผลบนหน้าจอแล้ว — หน้าต่างยังเปิดให้แก้ต่อ
+      return;
+    }
+    let c;
+    try { c = await run('room_create', { name, icon: roomIcon, notify: el.notify.checked, visibility: vis, member_ids: memberIds }); }
+    catch { return; } // run() โชว์ toast แล้ว
+    syncRoomMembersLocal(c, vis, memberIds);
+    onChange('tc_channels', 'INSERT', c);
+    if (el.folder.checked) {
+      try {
+        const f = await run('folder_create', { channel_id: c.id, job: name, visibility: vis, member_ids: memberIds });
+        onChange('tc_folders', 'INSERT', f);
+      } catch (err) {
+        // ห้องสร้างสำเร็จแล้ว — ปิดหน้าต่างเลยไม่ให้กดซ้ำจนห้องซ้ำ และบอกชัดว่าโฟลเดอร์ยังไม่ได้สร้าง
+        toast(`สร้างห้อง "${c.name}" แล้ว แต่สร้างโฟลเดอร์ไม่สำเร็จ: ${err.message} — สร้างภายหลังได้ที่ปุ่ม 📁 หัวห้อง`, 6500);
       }
-      sheet('roomForm', false);
-    } catch {}
+    }
+    sheet('roomForm', false);
+    openChannel(c.id);
   }
+
+  // โฟลเดอร์: ผู้สร้างโฟลเดอร์ (หรือผู้ดูแล) เปลี่ยนชื่อ/ลบ/เลือกผู้เห็นได้
+  let folderEditId = null;
+  const syncFolderVis = (vis) => { $('folderMemberPick').hidden = vis !== 'selected'; };
   function renderFolderSheet() {
     const c = room(); if (!c) return;
-    const fs = S.folders.filter((f) => f.channel_id === c.id);
-    $('folderList').innerHTML = fs.length ? fs.map((f) => `<div class="list-row"><input type="radio" name="useFolder" data-usefolder="${esc(f.drive_id)}" ${c.drive_folder_id === f.drive_id ? 'checked' : ''} style="width:auto"><div class="grow"><b>${esc(f.name)}</b><small>สร้าง ${fmtDay(f.created_at)} โดย ${esc(f.created_by_name)}</small></div>${f.web_link ? `<a href="${esc(f.web_link)}" target="_blank" rel="noopener">เปิด ↗</a>` : '<small>(ตัวอย่าง)</small>'}${canShare(f) ? shareBtn(f.drive_id) : ''}</div>`).join('')
-      : '<p class="hint">ห้องนี้ยังไม่มีโฟลเดอร์ — ไฟล์จะเข้าโฟลเดอร์หลักของ Team Chat</p>';
+    const canUse = rules.canEditRoom(me, c);
+    const fs = S.folders.filter((f) => f.channel_id === c.id && !f.deleted_at && rules.canSeeFolder(me, f, roomOf));
+    $('folderList').innerHTML = fs.length ? fs.map((f) => `<div class="list-row"><input type="radio" name="useFolder" data-usefolder="${esc(f.drive_id)}" ${c.drive_folder_id === f.drive_id ? 'checked' : ''} ${canUse ? '' : 'disabled title="เลือกโฟลเดอร์เก็บไฟล์ได้เฉพาะผู้สร้างห้องหรือผู้ดูแล"'} style="width:auto"><div class="grow"><b>${esc(f.name)}</b><small>สร้าง ${fmtDay(f.created_at)} โดย ${esc(f.created_by_name || '')}${c.drive_folder_id === f.drive_id ? ' · ● ใช้เก็บไฟล์ของห้องนี้' : ''}${(f.visibility || 'all') === 'selected' ? ' · 🔒 เฉพาะที่เลือก' : ''}</small></div><span class="folder-actions">${f.web_link ? `<a href="${esc(f.web_link)}" target="_blank" rel="noopener">เปิด ↗</a>` : '<small>(ตัวอย่าง)</small>'}${canShare(f) ? shareBtn(f.drive_id) : ''}${rules.canEditFolder(me, f) ? `<button type="button" class="mini" data-folder-edit="${esc(f.drive_id)}">✏️ แก้ไข</button><button type="button" class="mini danger-mini" data-folder-del="${esc(f.drive_id)}">🗑 ลบ</button>` : ''}</span></div>`).join('')
+      : '<p class="hint">ห้องนี้ยังไม่มีโฟลเดอร์ที่เราเห็น — ไฟล์จะเข้าโฟลเดอร์หลักของ Team Chat</p>';
     const job = $('fFolder').elements.job.value.trim();
-    $('folderPreview').textContent = `${job || '[ชื่องาน]'} - ${me.name}`;
+    const editing = S.folders.find((f) => String(f.id) === String(folderEditId));
+    $('folderPreview').textContent = `${job || '[ชื่องาน]'} - ${editing ? editing.created_by_name : me.name}`;
+    $('folderFormTitle').textContent = editing ? '📁 แก้ไขโฟลเดอร์' : '📁 โฟลเดอร์ Google Drive ของห้อง';
+    $('folderSubmitBtn').textContent = editing ? 'บันทึกโฟลเดอร์' : 'สร้างโฟลเดอร์';
+    $('btnFolderEditCancel').hidden = !editing;
+  }
+  function resetFolderForm() {
+    folderEditId = null;
+    const f = $('fFolder');
+    f.elements.job.value = '';
+    f.elements.fvis.value = 'all';
+    $('folderMemberPick').innerHTML = memberPickHtml([], 'ผู้สร้างโฟลเดอร์และผู้ดูแลเห็นเสมอ ไม่ต้องติ๊ก');
+    syncFolderVis('all');
+    renderFolderSheet();
+  }
+  function startFolderEdit(driveId) {
+    const f = S.folders.find((x) => String(x.drive_id) === String(driveId));
+    if (!f) { toast('ไม่พบโฟลเดอร์นี้ในห้องปัจจุบัน'); return; }
+    if (!rules.canEditFolder(me, f)) { toast('แก้ไขโฟลเดอร์ได้เฉพาะผู้สร้างโฟลเดอร์หรือผู้ดูแล'); return; }
+    folderEditId = f.id;
+    const form = $('fFolder');
+    form.elements.job.value = jobPart(f);
+    form.elements.fvis.value = f.visibility || 'all';
+    $('folderMemberPick').innerHTML = memberPickHtml(S.folderMembers.filter((r) => String(r.folder_id) === String(f.id)).map((r) => r.user_id), 'ผู้สร้างโฟลเดอร์และผู้ดูแลเห็นเสมอ ไม่ต้องติ๊ก');
+    syncFolderVis(f.visibility || 'all');
+    sheet('folderSheet', true);
+    renderFolderSheet();
+    setTimeout(() => form.elements.job.focus(), 30);
+  }
+  function syncFolderMembersLocal(folderRow, vis, memberIds) {
+    S.folderMembers = S.folderMembers.filter((r) => String(r.folder_id) !== String(folderRow.id));
+    if (vis === 'selected') for (const uid of new Set([folderRow.created_by, ...(memberIds || [])])) if (uid) S.folderMembers.push({ folder_id: folderRow.id, user_id: uid });
+  }
+  async function submitFolder(e) {
+    e.preventDefault();
+    const form = e.target, job = form.elements.job.value.trim();
+    if (!job) { toast('ใส่ชื่องานก่อน'); return; }
+    const vis = form.elements.fvis.value;
+    const memberIds = vis === 'selected' ? pickedMembers('folderMemberPick') : [];
+    try {
+      if (folderEditId) {
+        const f = await run('folder_update', { id: folderEditId, job, visibility: vis, member_ids: memberIds });
+        syncFolderMembersLocal(f, vis, memberIds);
+        onChange('tc_folders', 'UPDATE', f);
+        toast(`แก้ไขโฟลเดอร์ "${f.name}" แล้ว`);
+        resetFolderForm();
+      } else {
+        const f = await run('folder_create', { channel_id: S.current, job, visibility: vis, member_ids: memberIds });
+        syncFolderMembersLocal(f, vis, memberIds);
+        onChange('tc_folders', 'INSERT', f);
+        const c = room();
+        if (c && rules.canEditRoom(me, c)) { c.drive_folder_id = f.drive_id; renderChannels(); }
+        toast(`สร้างโฟลเดอร์ "${f.name}" แล้ว`);
+        resetFolderForm();
+      }
+    } catch {} // run() แสดงเหตุผลบนหน้าจอแล้ว
+  }
+  async function deleteFolderByDriveId(driveId) {
+    const f = S.folders.find((x) => String(x.drive_id) === String(driveId));
+    if (!f) return;
+    const warn = api.mode === 'demo'
+      ? `ลบโฟลเดอร์ "${f.name}" ออกจากรายการตัวอย่าง?`
+      : `ลบโฟลเดอร์ "${f.name}"?\nโฟลเดอร์ใน Google Drive จะถูกย้ายไปถังขยะ (กู้คืนได้จากถังขยะของ Drive ภายใน 30 วัน)\nไฟล์ที่แนบไว้ในแชทจะเปิดผ่าน Team Chat ไม่ได้อีก`;
+    if (!confirm(warn)) return;
+    try {
+      const gone = await run('folder_delete', { id: f.id });
+      onChange('tc_folders', 'UPDATE', gone);
+      if (String(folderEditId) === String(f.id)) folderEditId = null;
+      toast(`ลบโฟลเดอร์ "${f.name}" แล้ว`);
+      renderFolderSheet();
+      if (S.view === 'folders') renderFolders();
+    } catch {} // run() แสดงเหตุผลบนหน้าจอแล้ว
   }
 
   // ───────────── คัดลอก / ดาวน์โหลด ─────────────
@@ -770,12 +1133,12 @@
       const c = room(); if (!confirm(`ลบห้อง "${c.name}"?\nข้อความจะถูกซ่อน ไฟล์ใน Google Drive ยังอยู่ครบ`)) return;
       try { await run('room_delete', { id: c.id }); sheet('roomForm', false); } catch {}
     };
-    $('btnFolder').onclick = () => { $('fFolder').elements.job.value = ''; renderFolderSheet(); sheet('folderSheet', true); };
+    $('btnFolder').onclick = () => { resetFolderForm(); sheet('folderSheet', true); };
+    $('btnFolderEditCancel').onclick = () => resetFolderForm();
     $('fFolder').elements.job.oninput = renderFolderSheet;
-    $('fFolder').onsubmit = async (e) => {
-      e.preventDefault(); const job = e.target.elements.job.value.trim(); if (!job) { toast('ใส่ชื่องานก่อน'); return; }
-      try { const f = await run('folder_create', { channel_id: S.current, job }); onChange('tc_folders', 'INSERT', f); e.target.elements.job.value = ''; renderFolderSheet(); toast('สร้างโฟลเดอร์ "' + f.name + '" แล้ว'); } catch {}
-    };
+    $('fFolder').onsubmit = submitFolder;
+    $('fRoom').elements.vis.forEach((r) => r.addEventListener('change', () => syncRoomVis(r.value)));
+    $('fFolder').elements.fvis.forEach((r) => r.addEventListener('change', () => syncFolderVis(r.value)));
     $('btnBell').onclick = async () => {
       const id = S.current; S.mute[id] = !S.mute[id]; if (!S.mute[id]) delete S.mute[id]; store.set('tc_mute', S.mute);
       if (!S.mute[id] && typeof Notification !== 'undefined' && Notification.permission === 'default') await Notification.requestPermission();
@@ -793,10 +1156,31 @@
       if (e.target.classList.contains('sheet')) { e.target.hidden = true; return; }
       if (e.target.id === 'viewer' || e.target.id === 'viewerImg') { $('viewer').hidden = true; return; }
       if (e.target.closest('#viewer')) return;
-      const t = e.target.closest('[data-ch],[data-view],[data-card],[data-close],[data-act],[data-card-act],[data-img],[data-jump],[data-goto],[data-icon],[data-usefolder],[data-share],#btnLogout,#btnReset,#btnNotifPerm,#btnDriveShare');
+      const t = e.target.closest('[data-ch],[data-view],[data-card],[data-close],[data-act],[data-card-act],[data-img],[data-jump],[data-goto],[data-icon],[data-usefolder],[data-share],[data-folder-edit],[data-folder-del],[data-save-name],[data-remove-member],#btnLogout,#btnReset,#btnNotifPerm,#btnDriveShare,#btnOlder');
       if (!t) { const b = e.target.closest('.bubble'); if (b) { const m = b.parentElement; document.querySelectorAll('.m.act').forEach((x) => x !== m && x.classList.remove('act')); m.classList.toggle('act'); } return; }
       const id = t.dataset.id ? +t.dataset.id : null;
-      if (t.dataset.ch) openChannel(t.dataset.ch);
+      if (t.id === 'btnOlder') loadOlder();
+      else if (t.dataset.folderEdit) { const gch = t.dataset.gch; if (gch && gch !== S.current) { await openChannel(gch); } startFolderEdit(t.dataset.folderEdit); }
+      else if (t.dataset.folderDel) deleteFolderByDriveId(t.dataset.folderDel);
+      else if (t.dataset.saveName) {
+        const uid = t.dataset.saveName;
+        const inp = [...document.querySelectorAll('[data-name-for]')].find((x) => x.dataset.nameFor === uid);
+        const nm = inp?.value.trim();
+        if (!nm) { toast('ใส่ชื่อผู้ใช้ก่อนบันทึก'); return; }
+        run('member_role', { user_id: uid, name: nm }).then((m) => { onChange('tc_members', 'UPDATE', m); toast('บันทึกชื่อแล้ว'); }).catch(() => renderSettings());
+      }
+      else if (t.dataset.removeMember) {
+        const uid = t.dataset.removeMember;
+        const m = S.members.find((x) => x.user_id === uid);
+        if (!confirm(`ถอด "${m?.name || uid}" (${uid}) ออกจากทีม?\nคนนี้จะล็อกอินเข้าแอปไม่ได้อีก · ข้อความเดิมยังอยู่`) ) return;
+        run('member_remove', { user_id: uid }).then(() => {
+          S.members = S.members.filter((x) => x.user_id !== uid);
+          S.roomMembers = S.roomMembers.filter((x) => x.user_id !== uid);
+          S.folderMembers = S.folderMembers.filter((x) => x.user_id !== uid);
+          renderSettings(); renderChannels(); toast('ถอดออกจากทีมแล้ว');
+        }).catch(() => renderSettings());
+      }
+      else if (t.dataset.ch) openChannel(t.dataset.ch);
       else if (t.dataset.view) setView(t.dataset.view);
       else if (t.dataset.card) openCardForm(t.dataset.card);
       else if (t.hasAttribute('data-close')) t.closest('.sheet').hidden = true;
@@ -820,7 +1204,7 @@
       else if (t.dataset.goto) { const ch = t.dataset.gch; if (ch === S.current && S.rows.some((r) => r.id === +t.dataset.goto)) { setView('room'); jump(+t.dataset.goto); } else openChannel(ch, +t.dataset.goto); }
       else if (t.dataset.share) shareFolder(t);
       else if (t.dataset.usefolder) run('use_folder', { channel_id: S.current, drive_id: t.dataset.usefolder }).then((c) => { onChange('tc_channels', 'UPDATE', c); toast('ไฟล์ของห้องนี้จะเก็บในโฟลเดอร์ที่เลือก'); }).catch(() => {});
-      else if (t.id === 'btnLogout') { saveMe(null); location.reload(); }
+      else if (t.id === 'btnLogout') { saveMe(null); if (api.signOut) await api.signOut(); location.reload(); }
       else if (t.id === 'btnReset' && confirm('ล้างข้อมูลตัวอย่างทั้งหมดในเครื่องนี้?')) api.reset();
       else if (t.id === 'btnNotifPerm' && typeof Notification !== 'undefined') { await Notification.requestPermission(); renderSettings(); }
       else if (t.id === 'btnDriveShare') {
@@ -834,24 +1218,102 @@
     });
     document.addEventListener('change', (e) => {
       const t = e.target;
-      if (t.id === 'selPolicy') run('setting', { key: 'approve_policy', value: t.value }).then(() => toast('บันทึกสิทธิ์อนุมัติแล้ว')).catch(() => renderSettings());
+      if (t.name === 'vis') syncRoomVis(t.value);
+      else if (t.name === 'fvis') syncFolderVis(t.value);
+      else if (t.id === 'selPolicy') run('setting', { key: 'approve_policy', value: t.value }).then(() => toast('บันทึกสิทธิ์อนุมัติแล้ว')).catch(() => renderSettings());
       else if (t.dataset.role) run('member_role', { user_id: t.dataset.role, role: t.value }).then((m) => { onChange('tc_members', 'UPDATE', m); toast('เปลี่ยนบทบาทแล้ว'); }).catch(() => renderSettings());
-      else if (t.dataset.approver) run('member_role', { user_id: t.dataset.approver, approver: t.checked }).then((m) => onChange('tc_members', 'UPDATE', m)).catch(() => renderSettings());
+      else if (t.dataset.approver) run('member_role', { user_id: t.dataset.approver, approver: t.checked }).then((m) => { onChange('tc_members', 'UPDATE', m); toast('บันทึกสิทธิ์อนุมัติแล้ว'); }).catch(() => renderSettings());
     });
-    $('fLogin').onsubmit = (e) => {
-      e.preventDefault(); const f = e.target.elements; const name = f.name.value.trim(); if (!name) return;
-      me = { id: 'web:' + name, name, pin: f.pin.value, role: api.mode === 'demo' ? f.role.value : undefined };
-      saveMe(me); sheet('loginForm', false); start();
+    document.addEventListener('submit', async (e) => {
+      if (e.target.id !== 'fInvite') return;
+      e.preventDefault();
+      const f = e.target.elements, btn = e.target.querySelector('button[type=submit]');
+      btn.disabled = true;
+      try {
+        const r = await run('member_invite', { email: f.invEmail.value, name: f.invName.value, role: f.invRole.value });
+        const m = r.member || r;
+        if (m && m.user_id) onChange('tc_members', 'INSERT', m);
+        toast(api.mode === 'demo'
+          ? `เพิ่ม ${m.email || m.user_id} ลงรายชื่อตัวอย่างแล้ว (ยังไม่ส่งอีเมลจริง)`
+          : `ส่งคำเชิญตั้งรหัสผ่านไปที่ ${m.email || m.user_id} แล้ว — ผู้ใช้เข้าแอปได้เมื่อตั้งรหัสเสร็จ`, 6500);
+        renderSettings();
+      } catch { renderSettings(); } finally { btn.disabled = false; }
+    });
+    $('fLogin').onsubmit = async (e) => {
+      e.preventDefault();
+      const f = e.target.elements, errEl = $('loginError'), btn = $('loginSubmit');
+      errEl.textContent = ''; btn.disabled = true;
+      try {
+        if (api.mode === 'demo') {
+          const acc = DEMO_ACCOUNTS.find((a) => a.email === f.demoUser.value) || DEMO_ACCOUNTS[0];
+          me = { id: acc.email, email: acc.email, name: acc.name };
+          saveMe(me);
+        } else {
+          const email = f.email.value.trim().toLowerCase();
+          me = await api.signIn(email, f.password.value);
+          me.id = email; me.email = email; // ชื่อที่แสดงจริงมาจาก tc_members หลัง hello
+        }
+        sheet('loginForm', false);
+        start();
+      } catch (err) {
+        errEl.textContent = '✖ ' + err.message;
+        toast('เข้าใช้ไม่ได้: ' + err.message, 6000);
+      } finally { btn.disabled = false; }
     };
   }
 
+  // ดึงข้อมูลเป็นรอบเป็นตาข่ายรอง (Realtime หลุด/Telegram ไม่มี realtime ของผู้ใช้ล็อกอินอีเมล)
+  let pollTimer = null, pollBusy = false;
+  async function pollNow() {
+    if (pollBusy || !me || document.hidden || S.view === 'settings') return;
+    pollBusy = true;
+    try {
+      const before = new Map(S.rows.map((r) => [r.id, JSON.stringify(r)]));
+      await refreshMeta();
+      const rows = await api.list(S.current, null, 100);
+      await primeTokensFor(rows.filter((r) => !before.has(r.id)));
+      for (const row of rows.slice().sort((a, b) => a.id - b.id)) {
+        if (row.channel_id !== S.current) continue;
+        const prev = before.get(row.id);
+        if (prev === undefined) {
+          if (!S.rows.some((r) => r.id === row.id)) { S.rows.push(row); S.rows.sort((a, b) => a.id - b.id); if (S.view === 'room') appendMsgNode(row); }
+        } else if (prev !== JSON.stringify(row)) {
+          upsert(S.rows, row); if (S.view === 'room') updateMsgNode(row);
+        }
+      }
+    } catch {} finally { pollBusy = false; }
+  }
+  function startPolling() {
+    if (api.mode === 'demo') return;
+    if (pollTimer) clearInterval(pollTimer);
+    pollTimer = setInterval(pollNow, TG ? 12000 : 30000);
+  }
+
   async function start() {
-    try { const m = await api.op('hello', { role: me.role }); if (m && m.user_id) upsert(S.members, m, 'user_id'); }
-    catch (e) { toast('เข้าใช้ไม่ได้: ' + e.message, 6000); if (api.mode !== 'demo' && !TG) { saveMe(null); sheet('loginForm', true); return; } }
-    try { Object.assign(S, await api.load()); }
-    catch (e) { toast('เชื่อมต่อ Supabase ไม่ได้: ' + e.message, 6000); S.channels = [{ id: 'general', name: 'ทั่วไป', icon: '💬' }]; }
+    try {
+      const m = await api.op('hello', {});
+      if (m && m.user_id) { upsert(S.members, m, 'user_id'); if (m.name) me.name = m.name; if (m.email) me.email = m.email; }
+    } catch (e) {
+      toast('เข้าใช้ไม่ได้: ' + e.message, 6000);
+      if (api.mode !== 'demo' && !TG) {
+        // เซสชันอีเมลที่ไม่อยู่ในรายชื่อทีม/หมดอายุ: ออกจากระบบแล้วกลับไปหน้าเข้าใช้
+        saveMe(null); me = null;
+        if (api.signOut) { try { await api.signOut(); } catch {} }
+        sheet('loginForm', true);
+        return;
+      }
+    }
+    try {
+      const d = await api.load();
+      S.channels = d.channels || []; S.folders = d.folders || []; S.members = d.members || S.members; S.settings = d.settings || {};
+      S.roomMembers = d.room_members || []; S.folderMembers = d.folder_members || [];
+    } catch (e) {
+      toast('เชื่อมต่อเซิร์ฟเวอร์ไม่ได้: ' + e.message, 6000);
+      S.channels = [{ id: 'general', name: 'ทั่วไป', icon: '💬', visibility: 'all' }];
+    }
     renderMe();
     api.subscribe(onChange);
+    startPolling();
     openChannel(S.current);
   }
 
@@ -860,12 +1322,23 @@
   $('modeBadge').textContent = api.mode === 'demo' ? 'โหมดตัวอย่าง (เก็บในเครื่อง)' : 'เชื่อม Supabase + Drive';
   if (TG) { TG.ready(); TG.expand(); document.documentElement.dataset.theme = TG.colorScheme; }
   bind();
-  me = loadMe();
-  if (me) start();
-  else {
-    $('pinRow').hidden = api.mode === 'demo';
-    $('roleRow').hidden = api.mode !== 'demo';
-    if (api.mode === 'demo') $('loginHint').textContent = 'โหมดตัวอย่าง — ข้อมูลเก็บในเบราว์เซอร์นี้ · เปิดอีกแท็บด้วยชื่ออื่น/บทบาทอื่นเพื่อลองคุยกันและลองสิทธิ์';
-    sheet('loginForm', true); setTimeout(() => $('fLogin').elements.name.focus(), 50);
+  if (api.mode === 'demo') {
+    $('loginFieldsAuth').hidden = true;
+    $('loginFieldsDemo').hidden = false;
+    // ปิดช่องอีเมล/รหัสผ่านที่ซ่อนอยู่ ไม่งั้น HTML5 validation จะบล็อกการส่งฟอร์มตัวอย่าง
+    document.querySelectorAll('#loginFieldsAuth input').forEach((i) => { i.disabled = true; });
+    $('demoUserSel').innerHTML = DEMO_ACCOUNTS.map((a) => `<option value="${esc(a.email)}">${esc(a.name)} — ${esc(a.email)}${a.role === 'admin' ? ' (ผู้ดูแล)' : ''}</option>`).join('');
+    $('loginHint').textContent = 'โหมดตัวอย่าง — เลือกบัญชีเพื่อลองมุมมองของแต่ละคน: ห้อง “เฉพาะคนที่เลือก” จะเห็นต่างกันตามบัญชี · ข้อมูลเก็บในเบราว์เซอร์นี้เท่านั้น';
+    $('loginSubmit').textContent = 'เข้าใช้ (ตัวอย่าง)';
+  }
+  const showLogin = () => { sheet('loginForm', true); setTimeout(() => (api.mode === 'demo' ? $('demoUserSel') : $('fLogin').elements.email)?.focus(), 50); };
+  if (TG || api.mode === 'demo') {
+    me = loadMe();
+    if (me) start(); else showLogin();
+  } else {
+    // โหมดจริงทางเบราว์เซอร์: เซสชัน Supabase Auth คือตัวตัดสินว่าเข้าใช้อยู่หรือไม่
+    api.sessionUser()
+      .then((u) => { if (u) { me = u; start(); } else showLogin(); })
+      .catch(() => showLogin());
   }
 })();

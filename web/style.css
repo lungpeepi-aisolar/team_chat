@@ -3,8 +3,8 @@
   --bg: var(--tg-theme-bg-color, #ffffff);
   --bg2: var(--tg-theme-secondary-bg-color, #f1f4f8);
   --text: var(--tg-theme-text-color, #16202c);
-  --hint: var(--tg-theme-hint-color, #7a8694);
-  --accent: var(--tg-theme-button-color, #2b8be8);
+  --hint: var(--tg-theme-hint-color, #5b6b7d);
+  --accent: var(--tg-theme-button-color, #1c6db4);
   --accent-text: var(--tg-theme-button-text-color, #ffffff);
   --mine: #dcefff;
   --line: rgba(0,0,0,.08);
@@ -17,7 +17,7 @@
     --bg: var(--tg-theme-bg-color, #17212b);
     --bg2: var(--tg-theme-secondary-bg-color, #0e1621);
     --text: var(--tg-theme-text-color, #e9eef3);
-    --hint: var(--tg-theme-hint-color, #8696a8);
+    --hint: var(--tg-theme-hint-color, #a9bfd4);
     --mine: #2b5278; --line: rgba(255,255,255,.08);
     color-scheme: dark;
   }
@@ -200,6 +200,30 @@ mark { background: #ffe58a; color: inherit; border-radius: 3px; }
   .top-title { font-size: 15px; }
   .searchbar { flex-wrap: wrap; }
   .searchbar input { flex: 1 1 100%; }
+}
+
+/* ── อัปเดต: ตัวเลือกผู้เห็นห้อง/โฟลเดอร์ · ปุ่มโหลดเก่า · แถวสมาชิกใน ⚙️ ── */
+.vis-box { border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; margin: 0; }
+.vis-box legend { font-size: 13px; color: var(--hint); padding: 0 4px; }
+.member-pick { display: flex; flex-direction: column; gap: 2px; max-height: 190px; overflow: auto; border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; background: var(--bg2); }
+.member-pick .chk { padding: 4px 0; align-items: flex-start; }
+.member-pick small { color: var(--hint); display: block; font-size: 11px; }
+.older-wrap { text-align: center; margin: 4px 0 10px; }
+.mini.danger-mini { border-color: var(--bad); color: var(--bad); }
+.set-name { width: 130px; flex: none; padding: 4px 8px; font-size: 13px; }
+#panel .list-row { flex-wrap: wrap; }
+#panel .list-row .grow { flex: 1 1 180px; }
+#loginFieldsAuth, #loginFieldsDemo { display: flex; flex-direction: column; gap: 10px; }
+#loginError { color: var(--bad); min-height: 1em; }
+.folder-actions { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+.danger { background: #b91c1c; }
+.danger-mini { color: #b91c1c; }
+.me button { color: var(--text); text-decoration: underline; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .danger-mini { color: #ff9d97; } }
+:root[data-theme="dark"] .danger-mini { color: #ff9d97; }
+@media (hover: none) {
+  .msg-act { display: flex; }
+  .msg-act button { font-size: 11px; padding: 3px 8px; }
 }
 
 /* 0.1.2: วาง/ลากไฟล์ · ดูรูปพร้อมปุ่ม · วิดีโอ/เสียงในแชท */

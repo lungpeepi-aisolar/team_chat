@@ -4,15 +4,21 @@
 // เส้นทาง
 //   POST /op/<ชื่อ>    คำสั่งเขียนทั้งหมด (กติกาเดียวกับโหมดตัวอย่างใน web/app.js)
 //        hello · send · edit · delete · pin · card · room_create · room_update · room_delete
-//        folder_create · use_folder · member_role · setting
+//        folder_create · folder_update · folder_delete · use_folder
+//        member_role · member_invite · member_remove · setting · file_tokens
+//   POST /read/load · /read/list · /read/search   อ่านข้อมูล (กรองห้อง/โฟลเดอร์ที่ผู้ใช้เห็นได้ที่เซิร์ฟเวอร์)
 //   POST /upload       อัปไฟล์ขึ้นโฟลเดอร์ Drive ของห้อง (multipart: file, channel_id)
-//   GET  /file?id=     ส่งไฟล์จาก Drive กลับมาแสดง (เฉพาะไฟล์ที่อยู่ในแชท)
-//   POST /tg-webhook   รับข้อความจากกลุ่ม Telegram เข้าห้องแชท (setWebhook + secret_token)
+//   GET  /file?id=&t=  ส่งไฟล์จาก Drive กลับมาแสดง (ต้องมี token จาก file_tokens และเห็นห้องของไฟล์นั้น)
+//   POST /tg-webhook   รับข้อความจากกลุ่ม Telegram เข้าห้องแชท (setWebhook + secret_token) — ไม่แตะต้องส่วน Telegram
+//
+// ตัวตน: ทางเบราว์เซอร์ = Supabase Auth (อีเมล+รหัสผ่าน, Bearer token) โดยอีเมลต้องมีแถวใน tc_members ก่อน
+//        ทาง Telegram Mini App = initData เดิมทุกอย่าง (x-tg-init-data) — รหัสทีมเดิม (TEAM_PIN) ถูกถอดออกแล้ว
 //
 // secrets (npx supabase secrets set ...):
 //   TELEGRAM_BOT_TOKEN · TELEGRAM_CHAT_ID · TELEGRAM_WEBHOOK_SECRET · TELEGRAM_APP_LINK (ไม่บังคับ)
 //   TELEGRAM_CHANNEL (ห้องที่รับข้อความจากกลุ่ม ค่าเริ่ม general) · ALLOWED_TG_IDS (ไม่บังคับ คั่นด้วย ,)
-//   ADMIN_IDS (ผู้ดูแลเริ่มต้น เช่น tg:123456789 คั่นด้วย ,) · TEAM_PIN (เปิดจากเบราว์เซอร์ — ไม่ตั้ง = ปิดทางนี้)
+//   ADMIN_IDS (ผู้ดูแลเริ่มต้นฝั่ง Telegram เช่น tg:123456789 คั่นด้วย ,) · ADMIN_EMAILS (อีเมลผู้ดูแลเริ่มต้นเสริม คั่นด้วย , ไม่บังคับ)
+//   APP_URL (ที่อยู่เว็บสำหรับลิงก์เชิญผู้ใช้ ค่าเริ่ม https://teamchat-eih.pages.dev)
 //   GOOGLE_CLIENT_ID · GOOGLE_CLIENT_SECRET · GOOGLE_REFRESH_TOKEN · DRIVE_FOLDER_ID (โฟลเดอร์หลักใน Drive บริษัท)
 //   MAX_UPLOAD_MB (ค่าเริ่ม 20)
 import { createClient } from 'npm:@supabase/supabase-js@2.49.4';
@@ -28,7 +34,7 @@ const KIND_LABEL: Record<string, string> = { report: '🏗️ รายงาน
 
 const CORS = {
   'access-control-allow-origin': '*',
-  'access-control-allow-headers': 'content-type, x-tg-init-data, x-team-pin, x-team-name, authorization, apikey, range',
+  'access-control-allow-headers': 'content-type, x-tg-init-data, authorization, apikey, range',
   'access-control-expose-headers': 'content-length, content-range, accept-ranges',
   'access-control-allow-methods': 'GET, POST, OPTIONS',
 };
@@ -46,7 +52,7 @@ async function hmac(key: Uint8Array, msg: string) {
 }
 const hex = (b: Uint8Array) => [...b].map((x) => x.toString(16).padStart(2, '0')).join('');
 
-type User = { id: string; name: string };
+type User = { id: string; name: string; email?: string; authId?: string; via?: 'tg' | 'auth' };
 
 // สมาชิกกลุ่ม TELEGRAM_CHAT_ID เท่านั้นที่ใช้แอปได้ (จำผล 10 นาที) · ไม่ได้ตั้งกลุ่ม = ไม่ตรวจ
 const memberCache = new Map<number, { ok: boolean; exp: number }>();
@@ -74,12 +80,21 @@ async function whoAmI(req: Request): Promise<User | null> {
     const allow = env('ALLOWED_TG_IDS').split(',').map((s) => s.trim()).filter(Boolean);
     if (allow.length && !allow.includes(String(u.id))) return null;
     if (!allow.length && !(await isGroupMember(u.id))) return null; // เฉพาะสมาชิกกลุ่มทีมใน Telegram
-    return { id: 'tg:' + u.id, name: [u.first_name, u.last_name].filter(Boolean).join(' ') || u.username || 'Telegram' };
+    return { id: 'tg:' + u.id, name: [u.first_name, u.last_name].filter(Boolean).join(' ') || u.username || 'Telegram', via: 'tg' };
   }
-  const pin = env('TEAM_PIN');
-  if (pin && req.headers.get('x-team-pin') === pin) {
-    const name = decodeURIComponent(req.headers.get('x-team-name') || '').trim().slice(0, 40);
-    if (name) return { id: 'web:' + name, name };
+  // ทางเบราว์เซอร์: Supabase Auth access token (อีเมล+รหัสผ่าน) — อีเมลต้องอยู่ในรายชื่อ tc_members เท่านั้น
+  const bearer = (req.headers.get('authorization') || '').replace(/^Bearer\s+/i, '').trim();
+  if (bearer) {
+    try {
+      const { data, error } = await db.auth.getUser(bearer);
+      const em = String(data?.user?.email || '').toLowerCase();
+      if (!error && em) {
+        const row = await q(db.from('tc_members').select('user_id,name,email,role').eq('user_id', em).maybeSingle()) as any;
+        if (!row) return null; // มีบัญชีกำหนดสิทธิ์แต่ไม่อยู่ในรายชื่อทีม = เข้าแอปไม่ได้
+        return { id: em, email: em, name: row.name || em.split('@')[0], authId: data.user.id, via: 'auth' };
+      }
+    } catch { return null; }
+    return null;
   }
   return null;
 }
@@ -107,6 +122,59 @@ async function rulesFor(u: User) {
   };
 }
 
+// ───────── สิทธิ์เห็นห้อง/โฟลเดอร์ (visibility: all = ทุกคนในทีมที่เห็นห้อง · selected = เฉพาะที่เลือก) ─────────
+async function chan(id: string) { return q(db.from('tc_channels').select('*').eq('id', id).maybeSingle()) as Promise<any>; }
+async function isAdminU(u: User) { return (await member(u.id)).role === 'admin'; }
+async function canSeeRoom(u: User, c: any): Promise<boolean> {
+  if (!c || c.deleted_at) return false;
+  if (await isAdminU(u)) return true;
+  if (c.created_by === u.id) return true;
+  if ((c.visibility || 'all') !== 'selected') return true;
+  const r = await q(db.from('tc_room_members').select('user_id').eq('channel_id', c.id).eq('user_id', u.id).maybeSingle());
+  return !!r;
+}
+async function canSeeFolder(u: User, f: any): Promise<boolean> {
+  if (!f || f.deleted_at) return false;
+  if (!(await canSeeRoom(u, await chan(f.channel_id)))) return false;
+  if (await isAdminU(u)) return true;
+  if (f.created_by === u.id) return true;
+  if ((f.visibility || 'all') !== 'selected') return true;
+  const r = await q(db.from('tc_folder_members').select('user_id').eq('folder_id', f.id).eq('user_id', u.id).maybeSingle());
+  return !!r;
+}
+const needSeeRoom = async (u: User, c: any) => need(await canSeeRoom(u, c), 'คุณมองไม่เห็นห้องนี้ (ห้องนี้เปิดเฉพาะคนที่ผู้สร้างเลือก)', 403);
+const cleanMemberIds = async (ids: unknown): Promise<string[]> => {
+  const list = [...new Set((Array.isArray(ids) ? ids : []).map((x) => String(x)))];
+  const out: string[] = [];
+  for (const id of list) { const m = await q(db.from('tc_members').select('user_id').eq('user_id', id).maybeSingle()); if (m) out.push(id); }
+  return out;
+};
+async function setRoomMembers(channelId: string, creatorId: string, ids: string[]) {
+  await q(db.from('tc_room_members').delete().eq('channel_id', channelId));
+  const rows = [...new Set([creatorId, ...ids])].filter(Boolean).map((user_id) => ({ channel_id: channelId, user_id }));
+  if (rows.length) await q(db.from('tc_room_members').insert(rows));
+}
+async function setFolderMembers(folderId: unknown, creatorId: string, ids: string[]) {
+  await q(db.from('tc_folder_members').delete().eq('folder_id', folderId as any));
+  const rows = [...new Set([creatorId, ...ids])].filter(Boolean).map((user_id) => ({ folder_id: folderId, user_id }));
+  if (rows.length) await q(db.from('tc_folder_members').insert(rows));
+}
+
+// ───────── token เปิดไฟล์ (ลายเซ็น HMAC ด้วย service role key ฝั่งเซิร์ฟเวอร์เท่านั้น · อายุ 1 ชม.) ─────────
+async function signFile(id: string) {
+  const exp = Math.floor(Date.now() / 1000) + 3600;
+  const sig = hex(await hmac(enc.encode(env('SUPABASE_SERVICE_ROLE_KEY')), `${id}.${exp}`));
+  return { exp, t: `${exp}.${sig}` };
+}
+async function verifyFileToken(id: string, t: string | null): Promise<boolean> {
+  if (!t) return false;
+  const [expS, sig] = t.split('.');
+  const exp = Number(expS);
+  if (!exp || exp < Math.floor(Date.now() / 1000) || !sig) return false;
+  const expect = hex(await hmac(enc.encode(env('SUPABASE_SERVICE_ROLE_KEY')), `${id}.${exp}`));
+  return sig === expect;
+}
+
 // ───────── Google Drive (OAuth refresh token ของบัญชีบริษัทที่เป็นเจ้าของโฟลเดอร์หลัก) ─────────
 let gTok = { v: '', exp: 0 };
 async function googleToken() {
@@ -128,6 +196,13 @@ async function driveCreateFolder(name: string) {
   const j = await r.json();
   if (!r.ok) throw new Fail('Drive: ' + (j.error?.message || r.status), 502);
   return j as { id: string; name: string; webViewLink: string };
+}
+async function drivePatch(id: string, body: any) {
+  const r = await fetch(`https://www.googleapis.com/drive/v3/files/${id}?supportsAllDrives=true`, {
+    method: 'PATCH', headers: { authorization: 'Bearer ' + (await googleToken()), 'content-type': 'application/json' }, body: JSON.stringify(body),
+  });
+  if (!r.ok) { const j = await r.json().catch(() => ({})); throw new Fail('Drive: ' + (j.error?.message || r.status), 502); }
+  return r;
 }
 async function driveUpload(blob: Blob, name: string, mime: string, parent?: string | null) {
   const boundary = 'tc' + crypto.randomUUID();
@@ -217,15 +292,33 @@ const room = async (id: string) => { const c = await q(db.from('tc_channels').se
 const msgById = async (id: number) => { const m = await q(db.from('tc_messages').select('*').eq('id', id).maybeSingle()); need(m, 'ไม่พบข้อความ', 404); return m as any; };
 const updMsg = async (id: number, patch: any) => q(db.from('tc_messages').update(patch).eq('id', id).select().single());
 
-const OPS: Record<string, (u: User, b: any) => Promise<unknown>> = {
+const OPS: Record<string, (u: User, b: any, req?: Request) => Promise<unknown>> = {
   async hello(u) {
     const old = await q(db.from('tc_members').select('*').eq('user_id', u.id).maybeSingle()) as any;
+    if (u.via === 'auth') {
+      // อีเมลต้องมีแถวในรายชื่อทีมก่อน (สร้างจาก migration หรือผู้ดูแลเชิญใน ⚙️) — ห้ามสร้างสิทธิ์เอง
+      need(old, 'อีเมลนี้ยังไม่อยู่ในรายชื่อผู้ใช้ทีม — ให้ผู้ดูแลเชิญที่ ⚙️ สิทธิ์และการตั้งค่า', 403);
+      const adminEmails = env('ADMIN_EMAILS').split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);
+      const role = adminEmails.includes(u.id) ? 'admin' : old.role;
+      return q(db.from('tc_members').update({ name: old.name || u.name, email: u.email, auth_id: u.authId || old.auth_id || null, role, last_seen: now() }).eq('user_id', u.id).select().single());
+    }
     const admins = env('ADMIN_IDS').split(',').map((s) => s.trim()).filter(Boolean);
     const role = admins.includes(u.id) ? 'admin' : old?.role || 'member';
-    return q(db.from('tc_members').upsert({ user_id: u.id, name: u.name, role, approver: old?.approver ?? false, last_seen: now() }).select().single());
+    return q(db.from('tc_members').upsert({ user_id: u.id, name: old?.name || u.name, role, approver: old?.approver ?? false, last_seen: now() }).select().single());
+  },
+  async file_tokens(u, { ids }: any) {
+    const out: Record<string, unknown> = {};
+    for (const id of [...new Set((Array.isArray(ids) ? ids : []).map((x: any) => String(x)))].slice(0, 200)) {
+      if (!/^[\w-]{10,}$/.test(id)) continue;
+      const msg = await q(db.from('tc_messages').select('channel_id').contains('file_ids', [id]).is('deleted_at', null).limit(1).maybeSingle()) as any;
+      if (!msg) continue;
+      if (!(await canSeeRoom(u, await chan(msg.channel_id)))) continue; // ไม่มีสิทธิ์เห็นห้อง = ไม่แจก token (ไม่บอกเหตุผล)
+      out[id] = await signFile(id);
+    }
+    return out;
   },
   async send(u, b) {
-    await room(b.channel_id);
+    await needSeeRoom(u, await room(b.channel_id));
     need(KINDS.includes(b.kind), 'ชนิดข้อความไม่ถูกต้อง');
     need(b.kind !== 'text' || String(b.body || '').trim(), 'ข้อความว่าง');
     const row = { channel_id: b.channel_id, author_id: u.id, author_name: u.name, kind: b.kind, body: String(b.body || '').slice(0, 8000), data: b.data || {}, file_ids: fileIdsOf(b.data), reply_to: b.reply_to || null, source: 'app' };
@@ -234,21 +327,21 @@ const OPS: Record<string, (u: User, b: any) => Promise<unknown>> = {
     return m;
   },
   async edit(u, { id, body }) {
-    const m = await msgById(id); const R = await rulesFor(u);
+    const m = await msgById(id); await needSeeRoom(u, await chan(m.channel_id)); const R = await rulesFor(u);
     need(R.canEditMsg(m), 'แก้ได้เฉพาะข้อความตัวอักษรของตัวเอง', 403); need(String(body || '').trim(), 'ข้อความว่าง');
     return updMsg(id, { body: String(body).slice(0, 8000), edited_at: now() });
   },
   async delete(u, { id }) {
-    const m = await msgById(id); const R = await rulesFor(u);
+    const m = await msgById(id); await needSeeRoom(u, await chan(m.channel_id)); const R = await rulesFor(u);
     need(R.canDeleteMsg(m), 'ลบได้เฉพาะข้อความของตัวเอง (ผู้ดูแลลบได้ทุกข้อความ)', 403);
     return updMsg(id, { deleted_at: now(), deleted_by: u.name, body: '', data: {}, file_ids: [], pinned: false });
   },
   async pin(u, { id, pinned }) {
-    const m = await msgById(id); need(!m.deleted_at, 'ข้อความถูกลบแล้ว');
+    const m = await msgById(id); await needSeeRoom(u, await chan(m.channel_id)); need(!m.deleted_at, 'ข้อความถูกลบแล้ว');
     return updMsg(id, { pinned: !!pinned, pinned_by: pinned ? u.name : null });
   },
   async card(u, { id, action, value }) {
-    const m = await msgById(id); need(!m.deleted_at, 'ข้อความถูกลบแล้ว');
+    const m = await msgById(id); await needSeeRoom(u, await chan(m.channel_id)); need(!m.deleted_at, 'ข้อความถูกลบแล้ว');
     const R = await rulesFor(u); const d = { ...m.data };
     if (action === 'approve') {
       need(m.kind === 'approval', 'ไม่ใช่การ์ดขออนุมัติ'); need(await R.canApprove(), 'คุณไม่มีสิทธิ์อนุมัติ', 403);
@@ -269,19 +362,30 @@ const OPS: Record<string, (u: User, b: any) => Promise<unknown>> = {
     } else throw new Fail('คำสั่งไม่ถูกต้อง');
     return updMsg(id, { data: d });
   },
-  async room_create(u, { name, icon, notify }) {
+  async room_create(u, { name, icon, notify, visibility, member_ids }: any) {
     need(String(name || '').trim(), 'ใส่ชื่อห้อง');
+    const vis = visibility === 'selected' ? 'selected' : 'all';
+    const ids = vis === 'selected' ? await cleanMemberIds(member_ids || []) : [];
     const { count } = await db.from('tc_channels').select('id', { count: 'exact', head: true });
-    return q(db.from('tc_channels').insert({ id: 'r' + crypto.randomUUID().slice(0, 8), name: String(name).trim().slice(0, 60), icon: icon || '💬', notify: notify !== false, created_by: u.id, created_by_name: u.name, sort: (count || 0) + 1 }).select().single());
+    const row = await q(db.from('tc_channels').insert({ id: 'r' + crypto.randomUUID().slice(0, 8), name: String(name).trim().slice(0, 60), icon: icon || '💬', notify: notify !== false, visibility: vis, created_by: u.id, created_by_name: u.name, sort: (count || 0) + 1 }).select().single());
+    if (vis === 'selected') await setRoomMembers((row as any).id, u.id, ids);
+    return row;
   },
-  async room_update(u, { id, name, icon, notify }) {
+  async room_update(u, { id, name, icon, notify, visibility, member_ids }: any) {
     const c = await room(id); const R = await rulesFor(u);
     need(R.canEditRoom(c), 'แก้ไขห้องได้เฉพาะผู้สร้างห้องหรือผู้ดูแล', 403);
     const patch: any = {};
     if (name !== undefined) { need(String(name).trim(), 'ใส่ชื่อห้อง'); patch.name = String(name).trim().slice(0, 60); }
     if (icon !== undefined) patch.icon = icon;
     if (notify !== undefined) patch.notify = !!notify;
-    return q(db.from('tc_channels').update(patch).eq('id', id).select().single());
+    let ids: string[] | null = null;
+    if (visibility !== undefined) { patch.visibility = visibility === 'selected' ? 'selected' : 'all'; ids = patch.visibility === 'selected' ? await cleanMemberIds(member_ids || []) : []; }
+    const row = await q(db.from('tc_channels').update(patch).eq('id', id).select().single());
+    if (ids) {
+      if ((row as any).visibility === 'selected') await setRoomMembers(id, c.created_by, ids);
+      else await q(db.from('tc_room_members').delete().eq('channel_id', id));
+    }
+    return row;
   },
   async room_delete(u, { id }) {
     need(id !== 'general', 'ห้อง "ทั่วไป" ลบไม่ได้');
@@ -289,13 +393,18 @@ const OPS: Record<string, (u: User, b: any) => Promise<unknown>> = {
     need(R.canEditRoom(c), 'ลบห้องได้เฉพาะผู้สร้างห้องหรือผู้ดูแล', 403);
     return q(db.from('tc_channels').update({ deleted_at: now() }).eq('id', id).select().single()); // ไฟล์ใน Drive ไม่ถูกลบ
   },
-  async folder_create(u, { channel_id, job }) {
-    const ch = await room(channel_id); need(String(job || '').trim(), 'ใส่ชื่องาน');
+  async folder_create(u, { channel_id, job, visibility, member_ids }: any) {
+    const ch = await room(channel_id); await needSeeRoom(u, ch); need(String(job || '').trim(), 'ใส่ชื่องาน');
+    const vis = visibility === 'selected' ? 'selected' : 'all';
+    const ids = vis === 'selected' ? await cleanMemberIds(member_ids || []) : [];
     const name = `${String(job).trim().slice(0, 80)} - ${u.name}`;
     const f = await driveCreateFolder(name);
-    const row = await q(db.from('tc_folders').insert({ channel_id, name, drive_id: f.id, web_link: f.webViewLink, created_by: u.id, created_by_name: u.name }).select().single());
-    await db.from('tc_channels').update({ drive_folder_id: f.id }).eq('id', channel_id);
-    // แจ้งกลุ่มทีมว่าใครสร้างโฟลเดอร์อะไร + ปุ่มเปิดใน Drive / เปิดแอป
+    const row = await q(db.from('tc_folders').insert({ channel_id, name, drive_id: f.id, web_link: f.webViewLink, visibility: vis, created_by: u.id, created_by_name: u.name }).select().single());
+    if (vis === 'selected') await setFolderMembers((row as any).id, u.id, ids);
+    // ตั้งเป็นโฟลเดอร์เก็บไฟล์ประจำห้องได้เฉพาะผู้สร้างห้อง/ผู้ดูแล (เดิมใครก็ตั้งได้ — แก้แล้ว)
+    const R = await rulesFor(u);
+    if (R.canEditRoom(ch)) await db.from('tc_channels').update({ drive_folder_id: f.id }).eq('id', channel_id);
+    // แจ้งกลุ่มทีมว่าใครสร้างโฟลเดอร์อะไร + ปุ่มเปิดใน Drive / เปิดแอป (การสื่อสาร Telegram เดิม ไม่เปลี่ยนแปลง)
     const chat = env('TELEGRAM_CHAT_ID'), link = env('TELEGRAM_APP_LINK');
     if (chat) tg('sendMessage', {
       chat_id: chat, parse_mode: 'HTML',
@@ -304,13 +413,49 @@ const OPS: Record<string, (u: User, b: any) => Promise<unknown>> = {
     }).catch(() => {});
     return row;
   },
-  async use_folder(_u, { channel_id, drive_id }) {
-    await room(channel_id);
-    const f = await q(db.from('tc_folders').select('id').eq('drive_id', drive_id).eq('channel_id', channel_id).maybeSingle());
+  async folder_update(u, { id, job, visibility, member_ids }: any) {
+    const f = await q(db.from('tc_folders').select('*').eq('id', id).is('deleted_at', null).maybeSingle()) as any;
+    need(f, 'ไม่พบโฟลเดอร์', 404);
+    const R = await rulesFor(u);
+    need(R.isAdmin || f.created_by === u.id, 'เปลี่ยนชื่อโฟลเดอร์ได้เฉพาะผู้สร้างโฟลเดอร์หรือผู้ดูแล', 403);
+    const patch: any = {};
+    if (job !== undefined) {
+      need(String(job).trim(), 'ใส่ชื่องาน');
+      patch.name = `${String(job).trim().slice(0, 80)} - ${f.created_by_name}`;
+      await drivePatch(f.drive_id, { name: patch.name }); // เปลี่ยนชื่อใน Drive ให้ตรงกัน
+    }
+    let ids: string[] | null = null;
+    if (visibility !== undefined) { patch.visibility = visibility === 'selected' ? 'selected' : 'all'; ids = patch.visibility === 'selected' ? await cleanMemberIds(member_ids || []) : []; }
+    const row = await q(db.from('tc_folders').update(patch).eq('id', id).select().single());
+    if (ids) {
+      if ((row as any).visibility === 'selected') await setFolderMembers(id, f.created_by, ids);
+      else await q(db.from('tc_folder_members').delete().eq('folder_id', id));
+    }
+    return row;
+  },
+  async folder_delete(u, { id }: any) {
+    const f = await q(db.from('tc_folders').select('*').eq('id', id).is('deleted_at', null).maybeSingle()) as any;
+    need(f, 'ไม่พบโฟลเดอร์', 404);
+    const R = await rulesFor(u);
+    need(R.isAdmin || f.created_by === u.id, 'ลบโฟลเดอร์ได้เฉพาะผู้สร้างโฟลเดอร์หรือผู้ดูแล', 403);
+    try { await drivePatch(f.drive_id, { trashed: true }); }
+    catch (e) {
+      // โฟลเดอร์ใน Drive หายไปแล้ว (404) ให้ลบรายการในแอปต่อได้ — เคสอื่นหยุดและบอกผู้ใช้
+      if (!String((e as Error).message).includes('404')) throw e;
+    }
+    const row = await q(db.from('tc_folders').update({ deleted_at: now() }).eq('id', id).select().single());
+    const c = await chan(f.channel_id);
+    if (c && c.drive_folder_id === f.drive_id) await db.from('tc_channels').update({ drive_folder_id: null }).eq('id', f.channel_id);
+    return row;
+  },
+  async use_folder(u, { channel_id, drive_id }) {
+    const ch = await room(channel_id); const R = await rulesFor(u);
+    need(R.canEditRoom(ch), 'เลือกโฟลเดอร์เก็บไฟล์ห้องได้เฉพาะผู้สร้างห้องหรือผู้ดูแล', 403);
+    const f = await q(db.from('tc_folders').select('id').eq('drive_id', drive_id).eq('channel_id', channel_id).is('deleted_at', null).maybeSingle());
     need(f, 'ไม่พบโฟลเดอร์', 404);
     return q(db.from('tc_channels').update({ drive_folder_id: drive_id }).eq('id', channel_id).select().single());
   },
-  async member_role(u, { user_id, role, approver }) {
+  async member_role(u, { user_id, role, approver, name }: any) {
     const R = await rulesFor(u); need(R.isAdmin, 'เฉพาะผู้ดูแลเท่านั้น', 403);
     const m = await member(user_id); need(m.name, 'ไม่พบสมาชิก', 404);
     const patch: any = {};
@@ -323,7 +468,53 @@ const OPS: Record<string, (u: User, b: any) => Promise<unknown>> = {
       patch.role = role;
     }
     if (approver !== undefined) patch.approver = !!approver;
+    if (name !== undefined) { need(String(name).trim(), 'ใส่ชื่อผู้ใช้'); patch.name = String(name).trim().slice(0, 60); }
     return q(db.from('tc_members').update(patch).eq('user_id', user_id).select().single());
+  },
+  async member_invite(u, { email, name, role }: any, req?: Request) {
+    const R = await rulesFor(u); need(R.isAdmin, 'เฉพาะผู้ดูแลเท่านั้น', 403);
+    const em = String(email || '').trim().toLowerCase();
+    need(/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(em), 'อีเมลไม่ถูกต้อง');
+    need(!role || ['admin', 'member'].includes(role), 'บทบาทไม่ถูกต้อง');
+    const exists = await q(db.from('tc_members').select('user_id').eq('user_id', em).maybeSingle());
+    need(!exists, 'อีเมลนี้มีในรายชื่อผู้ใช้แล้ว');
+    let authId: string | null = null;
+    let invited = false;
+    try {
+      const { data: listed } = await db.auth.admin.listUsers({ page: 1, perPage: 1000 });
+      authId = listed?.users?.find((x: any) => String(x.email || '').toLowerCase() === em)?.id || null;
+    } catch {}
+    if (!authId) {
+      const originRaw = req?.headers.get('origin') || '';
+      const origin = /^https?:\/\/[^\s/]+(:\d+)?$/.test(originRaw) ? originRaw : env('APP_URL', 'https://teamchat-eih.pages.dev');
+      const { data, error } = await db.auth.admin.inviteUserByEmail(em, {
+        redirectTo: origin.replace(/\/$/, '') + '/',
+        data: { name: String(name || '').trim() || undefined },
+      });
+      if (error) throw new Fail(`ส่งคำเชิญไม่สำเร็จ: ${error.message} (ตรวจการส่งอีเมลของ Supabase Auth และ redirect URL ของเว็บนี้)`, 502);
+      authId = data?.user?.id || null;
+      invited = true;
+    }
+    const row = await q(db.from('tc_members').insert({ user_id: em, email: em, name: String(name || '').trim().slice(0, 60) || em.split('@')[0], role: role || 'member', approver: false, auth_id: authId }).select().single());
+    return { member: row, invited };
+  },
+  async member_remove(u, { user_id }: any) {
+    const R = await rulesFor(u); need(R.isAdmin, 'เฉพาะผู้ดูแลเท่านั้น', 403);
+    need(String(user_id) !== u.id, 'ลบตัวเองออกจากทีมไม่ได้ (ให้ผู้ดูแลอีกคนลบ)', 403);
+    const m = await member(user_id); need(m.name, 'ไม่พบสมาชิก', 404);
+    if (m.role === 'admin') {
+      const { count } = await db.from('tc_members').select('user_id', { count: 'exact', head: true }).eq('role', 'admin');
+      need((count || 0) > 1, 'ต้องเหลือผู้ดูแลอย่างน้อย 1 คน');
+    }
+    await db.from('tc_room_members').delete().eq('user_id', user_id);
+    await db.from('tc_folder_members').delete().eq('user_id', user_id);
+    const row = await q(db.from('tc_members').delete().eq('user_id', user_id).select().single());
+    let authDeleted = false;
+    if ((m as any).auth_id) {
+      try { const r = await db.auth.admin.deleteUser((m as any).auth_id); authDeleted = !r.error; if (r.error) console.error('delete auth user', r.error); }
+      catch (e) { console.error('delete auth user', e); }
+    }
+    return { ...(row as any), auth_deleted: authDeleted };
   },
   async setting(u, { key, value }) {
     const R = await rulesFor(u); need(R.isAdmin, 'เฉพาะผู้ดูแลเท่านั้น', 403);
@@ -356,6 +547,45 @@ const OPS: Record<string, (u: User, b: any) => Promise<unknown>> = {
   },
 };
 
+// ───────── อ่านข้อมูลผ่านเซิร์ฟเวอร์ (กรองห้อง/โฟลเดอร์ที่ผู้ใช้เห็นได้ก่อนส่งออก) ─────────
+async function readLoad(u: User) {
+  const allCh = await q(db.from('tc_channels').select('*').is('deleted_at', null).order('sort')) as any[];
+  const channels: any[] = [];
+  for (const c of allCh) if (await canSeeRoom(u, c)) channels.push(c);
+  const chIds = new Set(channels.map((c) => c.id));
+  const allF = await q(db.from('tc_folders').select('*').is('deleted_at', null).order('created_at')) as any[];
+  const folders: any[] = [];
+  for (const f of allF) if (chIds.has(f.channel_id) && (await canSeeFolder(u, f))) folders.push(f);
+  const fIds = new Set(folders.map((f) => String(f.id)));
+  const members = await q(db.from('tc_members').select('*'));
+  const sRows = await q(db.from('tc_settings').select('*')) as any[];
+  const roomMembers = (await q(db.from('tc_room_members').select('*')) as any[]).filter((r) => chIds.has(r.channel_id));
+  const folderMembers = (await q(db.from('tc_folder_members').select('*')) as any[]).filter((r) => fIds.has(String(r.folder_id)));
+  return { channels, folders, members, settings: Object.fromEntries(sRows.map((r: any) => [r.key, r.value])), room_members: roomMembers, folder_members: folderMembers };
+}
+async function readList(u: User, b: any) {
+  const c = await room(String(b.channel_id || 'general'));
+  await needSeeRoom(u, c);
+  const limit = Math.min(300, Math.max(1, Number(b.limit) || 100));
+  const before = b.before ? Number(b.before) : null;
+  let qq = db.from('tc_messages').select('*').eq('channel_id', c.id).order('id', { ascending: false }).limit(limit);
+  if (before) qq = qq.lt('id', before);
+  const rows = (await q(qq) as any[]).reverse();
+  return { rows, has_more: rows.length === limit };
+}
+async function readSearch(u: User, b: any) {
+  const s = String(b.q || '').replace(/[%,()*\\]/g, ' ').trim();
+  if (!s) return { rows: [] };
+  if (b.channel_id) await needSeeRoom(u, await room(String(b.channel_id)));
+  const allCh = await q(db.from('tc_channels').select('*').is('deleted_at', null)) as any[];
+  const visible = new Set<string>();
+  for (const c of allCh) if (await canSeeRoom(u, c)) visible.add(c.id);
+  let qq = db.from('tc_messages').select('*').is('deleted_at', null).ilike('search_text', `%${s}%`).order('id', { ascending: false }).limit(100);
+  if (b.channel_id) qq = qq.eq('channel_id', String(b.channel_id));
+  const rows = ((await q(qq) as any[]).filter((m) => visible.has(m.channel_id))).reverse();
+  return { rows };
+}
+
 // ───────── router ─────────
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response(null, { headers: CORS });
@@ -371,19 +601,24 @@ Deno.serve(async (req) => {
     if (path === '/file' && req.method === 'GET') {
       const id = url.searchParams.get('id') || '';
       need(/^[\w-]{10,}$/.test(id), 'bad id');
+      need(await verifyFileToken(id, url.searchParams.get('t')), 'forbidden', 403); // ต้องขอ token จาก file_tokens ก่อน (ตรวจสิทธิ์เห็นห้องตอนแจก token แล้ว)
       const hit = await q(db.from('tc_messages').select('id').contains('file_ids', [id]).limit(1)) as any[];
       need(hit.length, 'not found', 404); // ดูได้เฉพาะไฟล์ที่ส่งในแชท (ข้อความที่ลบแล้ว file_ids ว่าง)
       // ส่ง Range ต่อ → เลื่อนดูวิดีโอ/เสียงได้
       const range = req.headers.get('range');
       const r = await fetch(`https://www.googleapis.com/drive/v3/files/${id}?alt=media&supportsAllDrives=true`, { headers: { authorization: 'Bearer ' + (await googleToken()), ...(range ? { range } : {}) } });
       need(r.ok, 'drive ' + r.status, r.status);
-      const h: Record<string, string> = { ...CORS, 'content-type': r.headers.get('content-type') || 'application/octet-stream', 'cache-control': 'private, max-age=86400', 'accept-ranges': 'bytes' };
+      const h: Record<string, string> = { ...CORS, 'content-type': r.headers.get('content-type') || 'application/octet-stream', 'cache-control': 'private, max-age=300', 'accept-ranges': 'bytes' };
       for (const k of ['content-length', 'content-range']) { const v = r.headers.get(k); if (v) h[k] = v; }
       return new Response(r.body, { status: r.status, headers: h });
     }
 
     const me = await whoAmI(req);
-    need(me, 'ไม่มีสิทธิ์ — ต้องเป็นสมาชิกกลุ่มทีมใน Telegram หรือใส่รหัสทีมให้ถูก', 401);
+    need(me, 'ไม่มีสิทธิ์ — ต้องล็อกอินด้วยอีเมลทีม หรือเป็นสมาชิกกลุ่มทีมใน Telegram', 401);
+
+    if (path === '/read/load' && req.method === 'POST') return json(await readLoad(me!));
+    if (path === '/read/list' && req.method === 'POST') return json(await readList(me!, await req.json().catch(() => ({}))));
+    if (path === '/read/search' && req.method === 'POST') return json(await readSearch(me!, await req.json().catch(() => ({}))));
 
     if (path === '/upload' && req.method === 'POST') {
       const fd = await req.formData();
@@ -391,12 +626,18 @@ Deno.serve(async (req) => {
       need(f instanceof File, 'ไม่มีไฟล์');
       need((f as File).size <= MAX_MB * 1048576, `ไฟล์ใหญ่เกิน ${MAX_MB} MB`);
       const ch = await room(String(fd.get('channel_id') || 'general'));
+      await needSeeRoom(me!, ch);
+      let parent: string | null = ch.drive_folder_id || null;
+      if (parent) {
+        const active = await q(db.from('tc_folders').select('*').eq('drive_id', parent).maybeSingle()) as any;
+        if (!active || !(await canSeeFolder(me!, active))) parent = null; // โฟลเดอร์ประจำห้องที่เราเห็นไม่ได้ → เก็บโฟลเดอร์หลักแทน
+      }
       const file = f as File, ext = (file.name.split('.').pop() || '').toLowerCase();
-      return json(await driveUpload(file, file.name, file.type || EXT_MIME[ext] || 'application/octet-stream', ch.drive_folder_id));
+      return json(await driveUpload(file, file.name, file.type || EXT_MIME[ext] || 'application/octet-stream', parent));
     }
 
     const op = path.match(/^\/op\/(\w+)$/)?.[1];
-    if (op && req.method === 'POST' && OPS[op]) return json(await OPS[op](me!, await req.json().catch(() => ({}))));
+    if (op && req.method === 'POST' && OPS[op]) return json(await OPS[op](me!, await req.json().catch(() => ({})), req));
 
     return json({ error: 'not found' }, 404);
   } catch (e) {
