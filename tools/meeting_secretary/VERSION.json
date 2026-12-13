@@ -1,0 +1,11 @@
+{
+  "name": "meeting-secretary",
+  "title": "เลขาที่ประชุม (TeamChat)",
+  "version": "1.0.0",
+  "created": "2026-12-13",
+  "updated": "2026-12-13",
+  "author": "ลุงพี",
+  "entry": "meeting_secretary.py",
+  "runtime": "py (Windows)",
+  "description": "สรุปบทถอดการประชุม TeamChat เป็นบันทึกการประชุม .docx/.pdf และอัปกลับเข้าห้อง"
+}

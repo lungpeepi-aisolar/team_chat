@@ -6,6 +6,7 @@
 //        hello · send · edit · delete · pin · card · room_create · room_update · room_delete
 //        folder_create · folder_update · folder_delete · use_folder
 //        member_role · member_invite · member_remove · setting · file_tokens
+//        meeting_config_get/set · meeting_start · meeting_append · meeting_end · meeting_transcript_get (ต้นฉบับใน Drive)
 //   POST /read/load · /read/list · /read/search   อ่านข้อมูล (กรองห้อง/โฟลเดอร์ที่ผู้ใช้เห็นได้ที่เซิร์ฟเวอร์)
 //   POST /upload       อัปไฟล์ขึ้นโฟลเดอร์ Drive ของห้อง (multipart: file, channel_id)
 //   GET  /file?id=&t=  ส่งไฟล์จาก Drive กลับมาแสดง (ต้องมี token จาก file_tokens และเห็นห้องของไฟล์นั้น)
@@ -217,6 +218,78 @@ async function driveUpload(blob: Blob, name: string, mime: string, parent?: stri
   const j = await r.json();
   if (!r.ok) throw new Fail('Drive: ' + (j.error?.message || r.status), 502);
   return { drive_id: j.id, name: j.name, mime: j.mimeType, size: Number(j.size || blob.size), web_link: j.webViewLink };
+}
+// ───────── ห้องประชุม (Meeting) · ต้นฉบับอยู่ Google Drive อย่างเดียว ไม่เก็บลงตาราง ─────────
+// โฟลเดอร์ประชุม = โฟลเดอร์ย่อยใต้โฟลเดอร์ห้อง · _meeting.json = รายชื่อเลขา/ผู้บันทึกของห้อง
+// ข้อความในการประชุม (พิมพ์/บทถอดสด) เขียนลง transcript-original.json ผ่าน meeting_append เท่านั้น
+async function driveCreateFolderIn(name: string, parent: string) {
+  const r = await fetch('https://www.googleapis.com/drive/v3/files?supportsAllDrives=true&fields=id,name,webViewLink,parents', {
+    method: 'POST', headers: { authorization: 'Bearer ' + (await googleToken()), 'content-type': 'application/json' },
+    body: JSON.stringify({ name, mimeType: 'application/vnd.google-apps.folder', parents: [parent] }),
+  });
+  const j = await r.json();
+  if (!r.ok) throw new Fail('Drive: ' + (j.error?.message || r.status), 502);
+  return j as { id: string; name: string; webViewLink: string; parents?: string[] };
+}
+async function driveMeta(id: string) {
+  const r = await fetch(`https://www.googleapis.com/drive/v3/files/${id}?supportsAllDrives=true&fields=id,name,mimeType,parents,trashed`, { headers: { authorization: 'Bearer ' + (await googleToken()) } });
+  if (!r.ok) throw new Fail('Drive: ไม่พบไฟล์/โฟลเดอร์ (' + r.status + ')', 502);
+  return r.json() as Promise<any>;
+}
+async function driveFind(parent: string, name: string) {
+  const q = `'${parent.replace(/'/g, "\\'")}' in parents and name = '${name.replace(/'/g, "\\'")}' and trashed = false`;
+  const r = await fetch(`https://www.googleapis.com/drive/v3/files?supportsAllDrives=true&fields=files(id,name)&pageSize=5&q=${encodeURIComponent(q)}`, { headers: { authorization: 'Bearer ' + (await googleToken()) } });
+  const j = await r.json();
+  if (!r.ok) throw new Fail('Drive: ' + (j.error?.message || r.status), 502);
+  return (j.files || [])[0] as { id: string; name: string } | undefined;
+}
+async function driveReadText(id: string) {
+  const r = await fetch(`https://www.googleapis.com/drive/v3/files/${id}?alt=media&supportsAllDrives=true`, { headers: { authorization: 'Bearer ' + (await googleToken()) } });
+  if (!r.ok) throw new Fail('Drive อ่านไฟล์ไม่ได้ (' + r.status + ')', 502);
+  return r.text();
+}
+async function driveUpdateText(id: string, text: string, mime: string) {
+  const r = await fetch(`https://www.googleapis.com/upload/drive/v3/files/${id}?uploadType=media&supportsAllDrives=true`, {
+    method: 'PATCH', headers: { authorization: 'Bearer ' + (await googleToken()), 'content-type': mime }, body: text,
+  });
+  if (!r.ok) { const j = await r.json().catch(() => ({})); throw new Fail('Drive: ' + (j.error?.message || r.status), 502); }
+  return r;
+}
+async function driveWriteText(name: string, text: string, mime: string, parent: string) {
+  const hit = await driveFind(parent, name);
+  if (hit) { await driveUpdateText(hit.id, text, mime); return { drive_id: hit.id, name, updated: true }; }
+  const up = await driveUpload(new Blob([text], { type: mime }), name, mime, parent);
+  return { drive_id: up.drive_id, name, updated: false };
+}
+const meetingParent = (ch: any) => ch.drive_folder_id || env('DRIVE_FOLDER_ID');
+async function meetingConfigOf(ch: any) {
+  const parent = meetingParent(ch);
+  const def = { secretary: [] as string[], recorders: [] as string[], updated_at: null as string | null, updated_by: null as string | null };
+  if (!parent) return def;
+  try {
+    const hit = await driveFind(parent, '_meeting.json');
+    if (!hit) return def;
+    const j = JSON.parse(await driveReadText(hit.id));
+    return { secretary: Array.isArray(j.secretary) ? j.secretary.map(String) : [], recorders: Array.isArray(j.recorders) ? j.recorders.map(String) : [], updated_at: j.updated_at || null, updated_by: j.updated_by || null };
+  } catch (e) { console.error('meetingConfigOf', e); return def; }
+}
+async function isMeetingSecretary(u: User, ch: any, cfg?: { secretary: string[] }) {
+  if (await isAdminU(u)) return true;
+  if (ch.created_by === u.id) return true;
+  const c = cfg || (await meetingConfigOf(ch));
+  return c.secretary.includes(u.id);
+}
+async function verifyMeetingFolder(ch: any, folderId: string) {
+  need(/^[\w-]{10,}$/.test(folderId || ''), 'โฟลเดอร์การประชุมไม่ถูกต้อง');
+  const meta = await driveMeta(folderId);
+  need(meta.mimeType === 'application/vnd.google-apps.folder', 'ไม่ใช่โฟลเดอร์การประชุม', 400);
+  need((meta.parents || []).includes(meetingParent(ch)), 'โฟลเดอร์นี้ไม่ได้อยู่ใต้โฟลเดอร์ของห้องนี้', 403);
+  return meta;
+}
+async function meetingReadJson(folderId: string, name: string, def: any) {
+  const hit = await driveFind(folderId, name);
+  if (!hit) return def;
+  try { return JSON.parse(await driveReadText(hit.id)); } catch { return def; }
 }
 function fileIdsOf(data: unknown): string[] {
   const out: string[] = [];
@@ -545,6 +618,84 @@ const OPS: Record<string, (u: User, b: any, req?: Request) => Promise<unknown>> 
     }
     return { owner: info.owners?.[0]?.emailAddress || '(ไม่ทราบ)', link: info.webViewLink, results };
   },
+  // ───────── ห้องประชุม: ตั้งค่าเลขา/ผู้บันทึก (_meeting.json ในโฟลเดอร์ห้อง) ─────────
+  async meeting_config_get(u, { channel_id }: any) {
+    const ch = await room(String(channel_id || 'general'));
+    await needSeeRoom(u, ch);
+    const cfg = await meetingConfigOf(ch);
+    return { ...cfg, is_secretary: await isMeetingSecretary(u, ch, cfg), is_admin: await isAdminU(u) };
+  },
+  async meeting_config_set(u, { channel_id, secretary, recorders }: any) {
+    const ch = await room(String(channel_id || 'general'));
+    const R = await rulesFor(u);
+    need(R.canEditRoom(ch), 'ตั้งค่าเลขาประชุมได้เฉพาะผู้สร้างห้องหรือผู้ดูแล', 403);
+    const cfg = {
+      secretary: await cleanMemberIds(secretary || []),
+      recorders: await cleanMemberIds(recorders || []),
+      updated_at: now(), updated_by: u.id,
+    };
+    need(meetingParent(ch), 'ห้องนี้ยังไม่มีโฟลเดอร์ Drive ของห้อง');
+    await driveWriteText('_meeting.json', JSON.stringify(cfg, null, 2), 'application/json', meetingParent(ch));
+    return cfg;
+  },
+  // ───────── ห้องประชุม: โปรแกรมเลขา/หน้าเซสชัน ─────────
+  async meeting_start(u, { channel_id, title }: any) {
+    const ch = await room(String(channel_id || 'general'));
+    await needSeeRoom(u, ch);
+    const cfg = await meetingConfigOf(ch);
+    need(await isMeetingSecretary(u, ch, cfg), 'เริ่มการประชุมได้เฉพาะเลขาที่ประชุม ผู้สร้างห้อง หรือผู้ดูแล', 403);
+    need(meetingParent(ch), 'ห้องนี้ยังไม่มีโฟลเดอร์ Drive ของห้อง');
+    const t = String(title || 'ประชุมทั่วไป').trim().slice(0, 60) || 'ประชุมทั่วไป';
+    const stamp = now().slice(0, 16).replace('T', ' ');
+    const f = await driveCreateFolderIn(`ประชุม - ${t} - ${stamp}`, meetingParent(ch));
+    const meta = { status: 'live', title: t, channel_id: ch.id, started_at: now(), started_by: u.id, started_by_name: u.name, secretary: cfg.secretary, folder_id: f.id };
+    await driveWriteText('meeting.json', JSON.stringify(meta, null, 2), 'application/json', f.id);
+    await driveWriteText('transcript-original.json', JSON.stringify({ title: t, channel_id: ch.id, started_at: meta.started_at, lines: [] }, null, 2), 'application/json', f.id);
+    return meta;
+  },
+  async meeting_append(u, { channel_id, folder_id, line, lines }: any) {
+    const ch = await room(String(channel_id || 'general'));
+    await needSeeRoom(u, ch);
+    await verifyMeetingFolder(ch, String(folder_id || ''));
+    const pick = (x: any) => ({
+      author: u.name, author_id: u.id,
+      text: String(x?.text || '').trim().slice(0, 2000),
+      kind: x?.kind === 'voice' ? 'voice' : 'typed',
+      at: (x?.at && !isNaN(Date.parse(String(x.at)))) ? String(x.at) : now(),
+      received_at: now(),
+    });
+    const incoming = (Array.isArray(lines) ? lines : [line]).map(pick).filter((x) => x.text);
+    need(incoming.length, 'ข้อความว่าง');
+    // อ่านทั้งไฟล์ → ต่อท้าย → เขียนกลับ (ประชุมเดียวมีเลขาคุมจบคนเดียว ความเสี่ยงเขียนทับกันต่ำ · MVP)
+    const cur = await meetingReadJson(String(folder_id), 'transcript-original.json', { lines: [] });
+    const all = [...(Array.isArray(cur.lines) ? cur.lines : []), ...incoming].slice(-5000);
+    await driveWriteText('transcript-original.json', JSON.stringify({ ...cur, lines: all }, null, 2), 'application/json', String(folder_id));
+    return { ok: true, count: all.length };
+  },
+  async meeting_end(u, { channel_id, folder_id }: any) {
+    const ch = await room(String(channel_id || 'general'));
+    await needSeeRoom(u, ch);
+    const cfg = await meetingConfigOf(ch);
+    need(await isMeetingSecretary(u, ch, cfg), 'จบการประชุมได้เฉพาะเลขาที่ประชุม ผู้สร้างห้อง หรือผู้ดูแล', 403);
+    await verifyMeetingFolder(ch, String(folder_id || ''));
+    const meta = await meetingReadJson(String(folder_id), 'meeting.json', {});
+    const upd = { ...meta, status: 'ended', ended_at: now(), ended_by: u.id, ended_by_name: u.name };
+    await driveWriteText('meeting.json', JSON.stringify(upd, null, 2), 'application/json', String(folder_id));
+    await tg('sendMessage', { chat_id: env('TELEGRAM_CHAT_ID'), text: `✔ จบการประชุม: ${htmlEsc(upd.title || '')} · ห้อง ${htmlEsc(ch.name)} (โดย ${htmlEsc(u.name)})` }).catch(() => {});
+    return upd;
+  },
+  async meeting_transcript_get(u, { channel_id, folder_id }: any) {
+    const ch = await room(String(channel_id || 'general'));
+    await needSeeRoom(u, ch);
+    const cfg = await meetingConfigOf(ch);
+    need(await isMeetingSecretary(u, ch, cfg), 'ดึงบทถอดได้เฉพาะเลขาที่ประชุม ผู้สร้างห้อง หรือผู้ดูแล', 403);
+    await verifyMeetingFolder(ch, String(folder_id || ''));
+    const [tr, meta] = await Promise.all([
+      meetingReadJson(String(folder_id), 'transcript-original.json', { lines: [] }),
+      meetingReadJson(String(folder_id), 'meeting.json', {}),
+    ]);
+    return { title: tr.title || meta.title || '', status: meta.status || '', started_at: meta.started_at || tr.started_at || null, ended_at: meta.ended_at || null, lines: Array.isArray(tr.lines) ? tr.lines : [] };
+  },
 };
 
 // ───────── อ่านข้อมูลผ่านเซิร์ฟเวอร์ (กรองห้อง/โฟลเดอร์ที่ผู้ใช้เห็นได้ก่อนส่งออก) ─────────
@@ -631,6 +782,11 @@ Deno.serve(async (req) => {
       if (parent) {
         const active = await q(db.from('tc_folders').select('*').eq('drive_id', parent).maybeSingle()) as any;
         if (!active || !(await canSeeFolder(me!, active))) parent = null; // โฟลเดอร์ประจำห้องที่เราเห็นไม่ได้ → เก็บโฟลเดอร์หลักแทน
+      }
+      const mf = String(fd.get('folder_id') || '');
+      if (mf) { // อัปเข้ากับโฟลเดอร์การประชุมย่อยใต้โฟลเดอร์ห้อง (โปรแกรมเลขาส่งบันทึกประชุมกลับ)
+        await verifyMeetingFolder(ch, mf);
+        parent = mf;
       }
       const file = f as File, ext = (file.name.split('.').pop() || '').toLowerCase();
       return json(await driveUpload(file, file.name, file.type || EXT_MIME[ext] || 'application/octet-stream', parent));

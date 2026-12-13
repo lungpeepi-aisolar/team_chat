@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>ห้องประชุม · Team Chat</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Sarabun:wght@400;600;700&display=swap" rel="stylesheet">
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.4/dist/umd/supabase.min.js"></script>
+<script src="config.js?v=0.3.0"></script>
+<link rel="stylesheet" href="meeting.css?v=0.3.0">
+</head>
+<body>
+<div class="app">
+  <header class="top">
+    <div class="top-title"><span>🎙️</span> <b id="roomName">ห้องประชุม</b><small id="chSub"></small></div>
+    <span class="badge" id="modeBadge">…</span>
+  </header>
+
+  <div class="bar" id="statusBar">กำลังเชื่อมต่อ…</div>
+
+  <section class="people" id="peopleBar" title="ผู้เข้าประชุมตอนนี้"><span class="people-label">ผู้เข้าประชุม:</span> <span id="peopleList">—</span></section>
+
+  <section class="secretary panel" id="secretaryBar" hidden>
+    <div class="row">
+      <input id="mtgTitle" maxlength="60" placeholder="ชื่อการประชุม (เช่น ประชุมไซต์ A ครั้งที่ 3)">
+      <button class="primary" id="btnStart">▶ เริ่มประชุม</button>
+      <button class="danger" id="btnEnd" disabled>■ จบการประชุม</button>
+    </div>
+    <details id="cfgDetails">
+      <summary>ตั้งค่าเลขาที่ประชุม / ผู้บันทึกของห้องนี้</summary>
+      <div id="cfgMembers" class="cfg-members"></div>
+      <div class="row">
+        <button class="primary" id="btnSaveCfg">บันทึกผู้ตั้งค่า</button>
+        <span class="hint">เฉพาะผู้สร้างห้อง/ผู้ดูแลแก้ได้ · เลขาเป็นคนเดียวที่กดจบการประชุมได้</span>
+      </div>
+    </details>
+    <p class="hint">ลิงก์เชิญเพื่อนเข้าประชุมนี้: <button class="mini" id="btnCopyLink" type="button">คัดลอกลิงก์</button> <span id="shareHint"></span></p>
+  </section>
+
+  <section class="lines" id="lines" aria-live="polite"></section>
+  <section class="interims" id="interims"></section>
+
+  <div class="composer">
+    <button class="icon-btn mic" id="btnMic" title="เริ่ม/หยุดถอดข้อความสดจากไมค์ (พูดแล้วข้อความขึ้นในห้อง — แนะนำ Chrome)" aria-label="เริ่มหรือหยุดถอดข้อความจากไมค์">🎤</button>
+    <button class="icon-btn" id="btnMute" title="ปิดไมค์ชั่วคราว — หยุดฟังและไม่ส่งข้อความ (กดอีกครั้งเพื่อเปิดไมค์ · ปุ่มลัดแป้น M)" aria-label="ปิดหรือเปิดไมค์" disabled>🔇</button>
+    <textarea id="txt" rows="1" placeholder="พิมพ์ข้อความในการประชุม… (หรือกดไมค์แล้วพูด)"></textarea>
+    <button class="send" id="btnSend" title="ส่งข้อความ" aria-label="ส่งข้อความ">➤</button>
+  </div>
+  <div class="footbar">
+    <button class="mini" id="btnDownload" type="button">⬇ ดาวน์โหลดต้นฉบับ (.json) จากเครื่องนี้</button>
+    <span class="hint">ต้นฉบับการประชุมเก็บใน Google Drive ของห้องเท่านั้น · ไม่อัดเสียง</span>
+  </div>
+</div>
+
+<!-- เข้าใช้ -->
+<div class="sheet" id="loginForm" hidden>
+  <form class="sheet-body" id="fLogin">
+    <h3>เข้าใช้ห้องประชุม</h3>
+    <div id="loginFieldsAuth">
+      <label>อีเมล<input name="email" type="email" required maxlength="80" autocomplete="username" placeholder="you@proinventive.co.th"></label>
+      <label>รหัสผ่าน<input name="password" type="password" required autocomplete="current-password"></label>
+    </div>
+    <div id="loginFieldsDemo" hidden>
+      <label>บัญชีผู้ใช้ (โหมดตัวอย่าง)<select name="demoUser" id="demoUserSel"></select></label>
+    </div>
+    <p class="hint" id="loginError" role="alert"></p>
+    <div class="row"><button class="primary" id="loginSubmit">เข้าใช้</button></div>
+  </form>
+</div>
+
+<div class="toast" id="toast" hidden></div>
+<script src="meeting.js?v=0.3.0"></script>
+</body>
+</html>

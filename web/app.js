@@ -3,7 +3,7 @@
 // การเขียนทุกอย่างผ่าน api.op(ชื่อ, ข้อมูล) — โหมดตัวอย่างทำในเครื่อง · ของจริงส่งไป Edge Function /op/<ชื่อ> (กติกาเดียวกัน)
 (() => {
   'use strict';
-  const VERSION = '0.2.0';
+  const VERSION = '0.3.0';
   const CFG = window.TC_CONFIG || {};
   const TG = window.Telegram && Telegram.WebApp && Telegram.WebApp.initData ? Telegram.WebApp : null;
   const $ = (id) => document.getElementById(id);
@@ -1129,6 +1129,7 @@
     $('btnMenu').onclick = () => $('side').classList.toggle('open');
     $('btnNewRoom').onclick = () => openRoomForm(null);
     $('btnRoomMenu').onclick = () => { const c = room(); if (rules.canEditRoom(me, c)) openRoomForm(c); else toast('แก้ไขห้องได้เฉพาะผู้สร้างห้อง (' + (c.created_by_name || '-') + ') หรือผู้ดูแล'); };
+    $('btnMeeting').onclick = () => { const c = room(); window.open('meeting.html?ch=' + encodeURIComponent(c.id) + '&name=' + encodeURIComponent(c.name), '_blank'); };
     $('btnRoomDelete').onclick = async () => {
       const c = room(); if (!confirm(`ลบห้อง "${c.name}"?\nข้อความจะถูกซ่อน ไฟล์ใน Google Drive ยังอยู่ครบ`)) return;
       try { await run('room_delete', { id: c.id }); sheet('roomForm', false); } catch {}
