@@ -189,20 +189,34 @@ async function googleToken() {
   gTok = { v: j.access_token, exp: Date.now() + j.expires_in * 1000 };
   return gTok.v;
 }
+// ข้อความ error จาก Google Drive ที่ผู้ใช้ต้องจัดการเอง (ไฟล์ลูกในโฟลเดอร์ที่แอปไม่มีสิทธิ์เขียน)
+// แปลเป็นไทยและบอกทางแก้ แทนข้อความดิบภาษาอังกฤษจาก Google
+function humanDriveMsg(raw: unknown): string {
+  const msg = String(raw ?? '');
+  const m = msg.match(/child file\s+([\w-]+)/i);
+  if (/has not granted the app/i.test(msg) && /write access to the child file/i.test(msg)) {
+    const id = m ? m[1] : '-';
+    return `ทำรายการนี้ไม่ได้ เพราะในโฟลเดอร์มีไฟล์ที่แอปไม่มีสิทธิ์จัดการ (ไฟล์ไอดี ${id})`
+      + ` — ให้เจ้าของไฟล์ย้ายไฟล์นั้นออกจากโฟลเดอร์นี้ก่อน หรือแชร์ไฟล์ให้บัญชี peerapong@proinventive.co.th เป็นผู้แก้ไข แล้วลองใหม่`
+      + (m ? ` (เปิดไฟล์นั้น: https://drive.google.com/file/d/${id}/view)` : '')
+      + ` · โฟลเดอร์และไฟล์ยังอยู่ครบ ไม่ได้ถูกลบ`;
+  }
+  return 'Drive: ' + msg;
+}
 async function driveCreateFolder(name: string) {
   const r = await fetch('https://www.googleapis.com/drive/v3/files?supportsAllDrives=true&fields=id,name,webViewLink', {
     method: 'POST', headers: { authorization: 'Bearer ' + (await googleToken()), 'content-type': 'application/json' },
     body: JSON.stringify({ name, mimeType: 'application/vnd.google-apps.folder', parents: env('DRIVE_FOLDER_ID') ? [env('DRIVE_FOLDER_ID')] : undefined }),
   });
   const j = await r.json();
-  if (!r.ok) throw new Fail('Drive: ' + (j.error?.message || r.status), 502);
+  if (!r.ok) throw new Fail(humanDriveMsg(j.error?.message || r.status), 502);
   return j as { id: string; name: string; webViewLink: string };
 }
 async function drivePatch(id: string, body: any) {
   const r = await fetch(`https://www.googleapis.com/drive/v3/files/${id}?supportsAllDrives=true`, {
     method: 'PATCH', headers: { authorization: 'Bearer ' + (await googleToken()), 'content-type': 'application/json' }, body: JSON.stringify(body),
   });
-  if (!r.ok) { const j = await r.json().catch(() => ({})); throw new Fail('Drive: ' + (j.error?.message || r.status), 502); }
+  if (!r.ok) { const j = await r.json().catch(() => ({})); throw new Fail(humanDriveMsg(j.error?.message || r.status), 502); }
   return r;
 }
 async function driveUpload(blob: Blob, name: string, mime: string, parent?: string | null) {
@@ -216,7 +230,7 @@ async function driveUpload(blob: Blob, name: string, mime: string, parent?: stri
     method: 'POST', headers: { authorization: 'Bearer ' + (await googleToken()), 'content-type': `multipart/related; boundary=${boundary}` }, body,
   });
   const j = await r.json();
-  if (!r.ok) throw new Fail('Drive: ' + (j.error?.message || r.status), 502);
+  if (!r.ok) throw new Fail(humanDriveMsg(j.error?.message || r.status), 502);
   return { drive_id: j.id, name: j.name, mime: j.mimeType, size: Number(j.size || blob.size), web_link: j.webViewLink };
 }
 // ───────── ห้องประชุม (Meeting) · ต้นฉบับอยู่ Google Drive อย่างเดียว ไม่เก็บลงตาราง ─────────
@@ -228,7 +242,7 @@ async function driveCreateFolderIn(name: string, parent: string) {
     body: JSON.stringify({ name, mimeType: 'application/vnd.google-apps.folder', parents: [parent] }),
   });
   const j = await r.json();
-  if (!r.ok) throw new Fail('Drive: ' + (j.error?.message || r.status), 502);
+  if (!r.ok) throw new Fail(humanDriveMsg(j.error?.message || r.status), 502);
   return j as { id: string; name: string; webViewLink: string; parents?: string[] };
 }
 async function driveMeta(id: string) {
@@ -240,7 +254,7 @@ async function driveFind(parent: string, name: string) {
   const q = `'${parent.replace(/'/g, "\\'")}' in parents and name = '${name.replace(/'/g, "\\'")}' and trashed = false`;
   const r = await fetch(`https://www.googleapis.com/drive/v3/files?supportsAllDrives=true&fields=files(id,name)&pageSize=5&q=${encodeURIComponent(q)}`, { headers: { authorization: 'Bearer ' + (await googleToken()) } });
   const j = await r.json();
-  if (!r.ok) throw new Fail('Drive: ' + (j.error?.message || r.status), 502);
+  if (!r.ok) throw new Fail(humanDriveMsg(j.error?.message || r.status), 502);
   return (j.files || [])[0] as { id: string; name: string } | undefined;
 }
 async function driveReadText(id: string) {
@@ -252,7 +266,7 @@ async function driveUpdateText(id: string, text: string, mime: string) {
   const r = await fetch(`https://www.googleapis.com/upload/drive/v3/files/${id}?uploadType=media&supportsAllDrives=true`, {
     method: 'PATCH', headers: { authorization: 'Bearer ' + (await googleToken()), 'content-type': mime }, body: text,
   });
-  if (!r.ok) { const j = await r.json().catch(() => ({})); throw new Fail('Drive: ' + (j.error?.message || r.status), 502); }
+  if (!r.ok) { const j = await r.json().catch(() => ({})); throw new Fail(humanDriveMsg(j.error?.message || r.status), 502); }
   return r;
 }
 async function driveWriteText(name: string, text: string, mime: string, parent: string) {
@@ -614,7 +628,7 @@ const OPS: Record<string, (u: User, b: any, req?: Request) => Promise<unknown>> 
       const body = t.includes('@') ? { type: 'user', role: 'writer', emailAddress: t } : { type: 'domain', role: 'writer', domain: t };
       const r = await fetch(`https://www.googleapis.com/drive/v3/files/${id}/permissions?supportsAllDrives=true&sendNotificationEmail=false`, { method: 'POST', headers: H, body: JSON.stringify(body) });
       const j = await r.json().catch(() => ({}));
-      results.push({ target: t, ok: r.ok, error: r.ok ? undefined : j.error?.message });
+      results.push({ target: t, ok: r.ok, error: r.ok ? undefined : humanDriveMsg(j.error?.message || ('HTTP ' + r.status)) });
     }
     return { owner: info.owners?.[0]?.emailAddress || '(ไม่ทราบ)', link: info.webViewLink, results };
   },

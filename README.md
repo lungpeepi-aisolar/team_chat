@@ -1,6 +1,6 @@
 # Team Chat · แชททีม (Telegram Mini App + Supabase + Google Drive)
 
-โดย ลุงพี · v0.2.0 · โฟลเดอร์ `<ไดรฟ์>:\LocalAI\teamchat`
+โดย ลุงพี · v0.3.1 · โฟลเดอร์ `<ไดรฟ์>:\LocalAI\teamchat`
 
 ```
 [หน้าเว็บ web/  ← เปิดใน Telegram (Mini App) หรือเบราว์เซอร์]
